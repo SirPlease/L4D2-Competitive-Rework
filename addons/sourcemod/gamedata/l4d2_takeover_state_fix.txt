@@ -1,0 +1,141 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Functions"
+		{
+			/* Copies the survivor's state into the replacement object, before the swap. */
+			"SurvivorReplacement::Save"
+			{
+				"signature"		"SurvivorReplacement::Save"
+				"callconv"		"thiscall"
+				"return"		"void"
+				"this"			"address"
+				"arguments"
+				{
+					"source"
+					{
+						"type"	"cbaseentity"
+					}
+				}
+			}
+
+			/* Applies the saved state to the survivor taking over, after it has been spawned. */
+			"SurvivorReplacement::Restore"
+			{
+				"signature"		"SurvivorReplacement::Restore"
+				"callconv"		"thiscall"
+				"return"		"void"
+				"this"			"address"
+				"arguments"
+				{
+					"source"
+					{
+						"type"	"cbaseentity"
+					}
+					"target"
+					{
+						"type"	"cbaseentity"
+					}
+				}
+			}
+		}
+
+		"Offsets"
+		{
+			/* Same values as l4d2_getup_fixes.txt. */
+			"CTerrorPlayer::m_PlayerAnimState"
+			{
+				"linux"		"10512"
+				"windows"	"10524"
+			}
+
+			/* CountdownTimer read by CTerrorPlayer::IsInvulnerable; same values as left4dhooks' "InvulnerabilityTimer". */
+			"CTerrorPlayer::m_invulnerabilityTimer"
+			{
+				"linux"		"11872"
+				"windows"	"11892"
+			}
+
+			/* Read by CMultiPlayerAnimState::GetMainActivity. */
+			"CMultiPlayerAnimState::m_eCurrentMainSequenceActivity"
+			{
+				"linux"		"276"
+				"windows"	"276"
+			}
+
+			/**
+			 * Eye yaw, followed by eye pitch, goal feet yaw and current feet yaw (+0xe8..+0xf0).
+			 * CTerrorPlayerAnimState::Update rotates the root motion by this yaw, and it stays locked during get-ups and staggers.
+			 */
+			"CMultiPlayerAnimState::m_flEyeYaw"
+			{
+				"linux"		"228"
+				"windows"	"228"
+			}
+
+			/**
+			 * Root motion of motion-controlled activities (staggers, get-ups): the cycle the sequence
+			 * movement was last sampled at, followed by the accumulated motion vector (+0x120..+0x128).
+			 * CTerrorPlayerAnimState::Update adds GetSequenceMovement(seq, this cycle, m_flCycle) each update.
+			 */
+			"CTerrorPlayerAnimState::m_flMotionCycle"
+			{
+				"linux"		"284"
+				"windows"	"284"
+			}
+
+			/**
+			 * Start of the anim state's event block, the flags set by DoAnimationEvent for get-ups
+			 * (charged, slammed, pounced, punched, ...) followed by the four ints that end in the
+			 * stagger direction (+0x24). CTerrorPlayerAnimState::ClearAnimationState resets it as a unit.
+			 */
+			"CTerrorPlayerAnimState::m_bCharged"
+			{
+				"linux"		"344"
+				"windows"	"344"
+			}
+		}
+
+		"Signatures"
+		{
+			/**
+			 * Windows: CTerrorPlayer::TakeOverBot, found by "[TAKEOVER]: %s (%d) possessed %s\n".
+			 * After the DevMsg: SetHumanSpectator(0), SurvivorReplacement ctor, Save(bot),
+			 * bot->ChangeTeam(1) (vtable +0x190), Restore(bot, player).
+			 */
+			"SurvivorReplacement::Save"
+			{
+				"library"		"server"
+				"linux"			"@_ZN19SurvivorReplacement4SaveEP13CTerrorPlayer"
+				"windows"		"\x55\x8B\xEC\x83\xEC\x20\x53\x56\x8B\x75\x08\x33\xDB\x57\x8D\x45\xE0\x50\x8B\xF9\x89\x5D\xE4\x89\x5D\xE8\x89\x5D\xEC"
+			}
+
+			"SurvivorReplacement::Restore"
+			{
+				"library"		"server"
+				"linux"			"@_ZN19SurvivorReplacement7RestoreEP13CTerrorPlayerS1_"
+				"windows"		"\x55\x8B\xEC\x83\xEC\x18\x53\x56\x8B\x75\x0C\x8B\x06\x8B\x90\xC8\x08\x00\x00\x57\x8B\xD9\x8B\x0B\x6A\x01\x51\x6A\x02"
+			}
+
+			/**
+			 * Hands a special infected bot to a human through ZombieReplacement::Save/Restore, which moves the
+			 * ability entity (an in-progress charge) and any carried or pummelled survivor along with it.
+			 * Same signatures as left4dhooks.l4d2.txt.
+			 */
+			"CTerrorPlayer::TakeOverZombieBot"
+			{
+				"library"		"server"
+				"linux"			"@_ZN13CTerrorPlayer17TakeOverZombieBotEPS_"
+				"windows"		"\x55\x8B\xEC\x81\xEC\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\x2A\x53\x8B\x5D\x2A\x80"
+			}
+
+			"CTerrorPlayer::SetClass"
+			{
+				"library"		"server"
+				"linux"			"@_ZN13CTerrorPlayer8SetClassE15ZombieClassType"
+				"windows"		"\x55\x8B\x2A\x56\x8B\x2A\xE8\x2A\x2A\x2A\x2A\x83\x2A\x2A\x0F\x85\x2A\x2A\x2A\x2A\xA1\x2A\x2A\x2A\x2A\x40\xA3"
+			}
+		}
+	}
+}
