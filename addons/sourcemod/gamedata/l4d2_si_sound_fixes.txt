@@ -1,0 +1,80 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Functions"
+		{
+			"CTerrorPlayer::Vocalize"
+			{
+				"signature"		"CTerrorPlayer::Vocalize"
+				"callconv"		"thiscall"
+				"return"		"void"
+				"this"			"entity"
+				"arguments"
+				{
+					"gameSound"
+					{
+						"type"	"charptr"
+					}
+					"cooldown"
+					{
+						"type"	"float"
+					}
+					"aiDuration"
+					{
+						"type"	"float"
+					}
+				}
+			}
+
+			"CTerrorPlayer::OnFallDamage"
+			{
+				"signature"		"CTerrorPlayer::OnFallDamage"
+				"callconv"		"thiscall"
+				"return"		"void"
+				"this"			"entity"
+				"arguments"
+				{
+					"damage"
+					{
+						"type"	"float"
+					}
+				}
+			}
+		}
+
+		"Offsets"
+		{
+			/* CountdownTimer gating SI voice lines (UpdateLeap, UpdateZombieSounds, written by Vocalize and OnFallDamage). */
+			"CTerrorPlayer::m_vocalizeTimer"
+			{
+				"linux"			"12440"
+				"windows"		"12460"
+			}
+
+			/* CountdownTimer between the idle lines of UpdateZombieSounds. */
+			"CTerrorPlayer::m_zombieSoundTimer"
+			{
+				"linux"			"12428"
+				"windows"		"12448"
+			}
+		}
+
+		"Signatures"
+		{
+			"CTerrorPlayer::Vocalize"
+			{
+				"library"		"server"
+				"linux"			"@_ZN13CTerrorPlayer8VocalizeEPKcff"
+				"windows"		"\x55\x8B\xEC\x51\x0F\x57\xC0\xD9\xEE\xF3\x0F\x10\x4D\x0C"
+			}
+
+			"CTerrorPlayer::OnFallDamage"
+			{
+				"library"		"server"
+				"linux"			"@_ZN13CTerrorPlayer12OnFallDamageEf"
+				"windows"		"\x55\x8B\xEC\x81\xEC\xD4\x00\x00\x00\xA1\x2A\x2A\x2A\x2A\x33\xC5\x89\x45\xFC\x56"
+			}
+		}
+	}
+}
