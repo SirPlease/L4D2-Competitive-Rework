@@ -9,7 +9,7 @@ public Plugin myinfo =
 	name = "L4D2 Fix Invisible Spit",
 	author = "Jahze, Forgetest",
 	description = "Fixes invisible puddles",
-	version = "1.1",
+	version = "2.0",
 	url = "https://github.com/SirPlease/L4D2-Competitive-Rework"
 }
 
