@@ -298,6 +298,12 @@ public OnClientPutInServer(client)
     // if previously stored name for same client is not the same, delete stats & overwrite name
     if (strcmp(tmpBuffer, sClientName[client], true) != 0)
     {
+        // keep totals in sync with the stats being dropped
+        iTotalKills -= iGotKills[client];
+        iTotalCommon -= iGotCommon[client];
+        iTotalDamageAll -= iDidDamageAll[client];
+        iTotalFF -= iDidFF[client];
+
         iGotKills[client] = 0;
         iGotCommon[client] = 0;
         iDidDamage[client] = 0;
@@ -533,7 +539,7 @@ Action Say_Cmd(client, args)
 Action SurvivorMVP_Cmd(client, args)
 {
     decl String:printBuffer[4096];
-    new String:strLines[8][192];
+    new String:strLines[8][256];
     
     GetMVPString(printBuffer, sizeof(printBuffer));
     
@@ -544,7 +550,7 @@ Action SurvivorMVP_Cmd(client, args)
     {
         for (new i = 0; i < intPieces; i++) 
         {
-            CPrintToChat(client, "%s", strLines[i]);
+            if (strLines[i][0]) CPrintToChat(client, "%s", strLines[i]);
         }
     }
     PrintLoserz(true, client);
@@ -561,7 +567,7 @@ Action ShowMVPStats_Cmd(client, args)
 Action:delayedMVPPrint(Handle:timer)
 {
     decl String:printBuffer[4096];
-    new String:strLines[8][192];
+    new String:strLines[8][256];
     
     GetMVPString(printBuffer, sizeof(printBuffer));
     
@@ -569,6 +575,8 @@ Action:delayedMVPPrint(Handle:timer)
     new intPieces = ExplodeString(printBuffer, "\n", strLines, sizeof(strLines), sizeof(strLines[]));
     for (new i = 0; i < intPieces; i++) 
     {
+        if (!strLines[i][0]) continue; // the string ends with "\n", so the last piece is empty
+
         for (new client = 1; client <= MaxClients; client++)
         {
             if (IsClientInGame(client)) CPrintToChat(client, "{default}%s", strLines[i]);
@@ -585,10 +593,13 @@ Action:PrintLosers(Handle:timer)
 
 void PrintLoserz(bool:bSolo, client)
 {
+    if (iBrevityFlags & BREV_RANK)
+        return;
+
     decl String:tmpBuffer[512];
     // also find the three non-mvp survivors and tell them they sucked
     // tell them they sucked with SI
-    if (iTotalDamageAll > 0)
+    if (iTotalDamageAll > 0 && !(iBrevityFlags & BREV_SI))
     {
         new mvp_SI = findMVPSI();
         new mvp_SI_losers[3];
@@ -604,13 +615,13 @@ void PrintLoserz(bool:bSolo, client)
                 {
                     if (mvp_SI_losers[i] == client)
                     {
-                        FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}Your Rank {green}SI: {olive}#%d - {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])", (i + 2), iDidDamageAll[mvp_SI_losers[i]], (float(iDidDamageAll[mvp_SI_losers[i]]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI_losers[i]], (float(iGotKills[mvp_SI_losers[i]]) / float(iTotalKills)) * 100);
+                        FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}Your Rank {green}SI: {olive}#%d - {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])", (i + 2), iDidDamageAll[mvp_SI_losers[i]], (float(iDidDamageAll[mvp_SI_losers[i]]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI_losers[i]], (float(iGotKills[mvp_SI_losers[i]]) / float(iTotalKills > 0 ? iTotalKills : 1)) * 100);
                         CPrintToChat(mvp_SI_losers[i], "%s", tmpBuffer);
                     }
                 }
                 else 
                 {
-                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}Your Rank {green}SI: {olive}#%d - {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])", (i + 2), iDidDamageAll[mvp_SI_losers[i]], (float(iDidDamageAll[mvp_SI_losers[i]]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI_losers[i]], (float(iGotKills[mvp_SI_losers[i]]) / float(iTotalKills)) * 100);
+                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}Your Rank {green}SI: {olive}#%d - {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])", (i + 2), iDidDamageAll[mvp_SI_losers[i]], (float(iDidDamageAll[mvp_SI_losers[i]]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI_losers[i]], (float(iGotKills[mvp_SI_losers[i]]) / float(iTotalKills > 0 ? iTotalKills : 1)) * 100);
                     CPrintToChat(mvp_SI_losers[i], "%s", tmpBuffer);
                 }
             }
@@ -618,7 +629,7 @@ void PrintLoserz(bool:bSolo, client)
     }
     
     // tell them they sucked with Common
-    if (iTotalCommon > 0)
+    if (iTotalCommon > 0 && !(iBrevityFlags & BREV_CI))
     {
         new mvp_CI = findMVPCommon();
         new mvp_CI_losers[3];
@@ -648,7 +659,7 @@ void PrintLoserz(bool:bSolo, client)
     }
     
     // tell them they were better with FF (I know, I know, losers = winners)
-    if (iTotalFF > 0)
+    if (iTotalFF > 0 && !(iBrevityFlags & BREV_FF))
     {
         new mvp_FF = findLVPFF();
         new mvp_FF_losers[3];
@@ -862,6 +873,9 @@ void PlayerHurt_Event(Handle:event, const String:name[], bool:dontBroadcast)
         {
             zombieClass = GetEntProp(victim, Prop_Send, "m_zombieClass");
             
+            // A dying tank still takes damage during its death animation
+            if (zombieClass == ZC_TANK && GetEntProp(victim, Prop_Send, "m_isIncapacitated")) return;
+            
             // Increment the damage for that class to the total
             iDidDamageClass[attacker][zombieClass] += damageDone;
             //PrintToConsole(attacker, "Attacked: %d - Dmg: %d", zombieClass, damageDone);
@@ -897,7 +911,7 @@ void PlayerHurt_Event(Handle:event, const String:name[], bool:dontBroadcast)
         }
         
         // Otherwise if friendly fire
-        else if (GetClientTeam(attacker) == TEAM_SURVIVOR && GetClientTeam(victim) == TEAM_SURVIVOR && bTrackFF && !L4D_IsPlayerIncapacitated(victim))                // survivor on survivor action == FF
+        else if (attacker != victim && GetClientTeam(attacker) == TEAM_SURVIVOR && GetClientTeam(victim) == TEAM_SURVIVOR && bTrackFF && !L4D_IsPlayerIncapacitated(victim))                // survivor on survivor action == FF
         {
             if (bRUPLive || bPlayerLeftStartArea) {
                 // but don't record before readyup ended or before leaving saferoom if readyup is not loaded.
@@ -1122,9 +1136,9 @@ void GetMVPString(char[] printBuffer, const int iSize)
                 if (iBrevityFlags & BREV_PERCENT) {
                     FormatEx(tmpBuffer, sizeof(tmpBuffer), "[MVP] SI:\x03 %s \x01(\x05%d \x01dmg,\x05 %d \x01kills)\n", mvp_SI_name, iDidDamageAll[mvp_SI], iGotKills[mvp_SI]);
                 } else if (iBrevityFlags & BREV_ABSOLUTE) {
-                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "[MVP] SI:\x03 %s \x01(dmg \x04%2.0f%%\x01, kills \x04%.0f%%\x01)\n", mvp_SI_name, (float(iDidDamageAll[mvp_SI]) / float(iTotalDamageAll)) * 100, (float(iGotKills[mvp_SI]) / float(iTotalKills)) * 100);
+                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "[MVP] SI:\x03 %s \x01(dmg \x04%2.0f%%\x01, kills \x04%.0f%%\x01)\n", mvp_SI_name, (float(iDidDamageAll[mvp_SI]) / float(iTotalDamageAll)) * 100, (float(iGotKills[mvp_SI]) / float(iTotalKills > 0 ? iTotalKills : 1)) * 100);
                 } else {
-                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}[{default}MVP{blue}] SI: {olive}%s {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])\n", mvp_SI_name, iDidDamageAll[mvp_SI], (float(iDidDamageAll[mvp_SI]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI], (float(iGotKills[mvp_SI]) / float(iTotalKills)) * 100);
+                    FormatEx(tmpBuffer, sizeof(tmpBuffer), "{blue}[{default}MVP{blue}] SI: {olive}%s {blue}({default}%d {green}dmg {blue}[{default}%.0f%%{blue}]{olive}, {default}%d {green}kills {blue}[{default}%.0f%%{blue}])\n", mvp_SI_name, iDidDamageAll[mvp_SI], (float(iDidDamageAll[mvp_SI]) / float(iTotalDamageAll)) * 100, iGotKills[mvp_SI], (float(iGotKills[mvp_SI]) / float(iTotalKills > 0 ? iTotalKills : 1)) * 100);
                 }
                 StrCat(printBuffer, iSize, tmpBuffer);
             }
