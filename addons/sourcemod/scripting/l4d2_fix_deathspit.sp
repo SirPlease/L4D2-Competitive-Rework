@@ -9,7 +9,7 @@ public Plugin myinfo =
 	name = "L4D2 Fix Invisible Spit",
 	author = "Jahze, Forgetest",
 	description = "Fixes invisible puddles",
-	version = "2.0",
+	version = "2.0.1",
 	url = "https://github.com/SirPlease/L4D2-Competitive-Rework"
 }
 
@@ -60,12 +60,10 @@ void CheckInfernoZeroDeltas(int entity, int start, int end)
 		if (GetEntProp(entity, Prop_Send, "m_fireXDelta", _, i) == 0
 		 && GetEntProp(entity, Prop_Send, "m_fireYDelta", _, i) == 0)
 		{
-			switch (GetRandomInt(0, 3))
+			switch (GetRandomInt(0, 1))
 			{
-				case 0: { SetEntProp(entity, Prop_Send, "m_fireXDelta", -1, _, i); }
-				case 1: { SetEntProp(entity, Prop_Send, "m_fireXDelta", 1, _, i); }
-				case 2: { SetEntProp(entity, Prop_Send, "m_fireYDelta", -1, _, i); }
-				case 3: { SetEntProp(entity, Prop_Send, "m_fireYDelta", 1, _, i); }
+				case 0: { SetEntProp(entity, Prop_Send, "m_fireXDelta", 1, _, i); }
+				case 1: { SetEntProp(entity, Prop_Send, "m_fireYDelta", 1, _, i); }
 			}
 		}
 	}
