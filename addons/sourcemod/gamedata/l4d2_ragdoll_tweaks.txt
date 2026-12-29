@@ -1,0 +1,64 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"Functions"
+		{
+			/**
+			 * Survivors get a survivor_death_model (the defib target) instead of a cs_ragdoll,
+			 * unless m_isFallingFromLedge is set. Everyone else goes on to CCSPlayer::CreateRagdollEntity.
+			 */
+			"CTerrorPlayer::CreateRagdollEntity"
+			{
+				"signature"		"CTerrorPlayer::CreateRagdollEntity"
+				"callconv"		"thiscall"
+				"return"		"void"
+				"this"			"entity"
+				"arguments"
+				{
+					"info"
+					{
+						"type"	"objectptr"
+					}
+				}
+			}
+		}
+
+		"Offsets"
+		{
+			/* CTakeDamageInfo fields, from CTakeDamageInfo::Init. */
+			"CTakeDamageInfo::m_hInflictor"
+			{
+				"linux"		"48"
+				"windows"	"48"
+			}
+
+			"CTakeDamageInfo::m_hAttacker"
+			{
+				"linux"		"52"
+				"windows"	"52"
+			}
+
+			"CTakeDamageInfo::m_bitsDamageType"
+			{
+				"linux"		"72"
+				"windows"	"72"
+			}
+		}
+
+		"Signatures"
+		{
+			/**
+			 * Windows: CTerrorPlayer vtable slot 551. The only function that pushes both
+			 * "models/infected/limbs/exploded_boomette.mdl" and "models/infected/limbs/exploded_boomer.mdl"
+			 * after an IsASurvivorTeam(GetTeamNumber()) test and a call to CSurvivorDeathModel::Create.
+			 */
+			"CTerrorPlayer::CreateRagdollEntity"
+			{
+				"library"		"server"
+				"linux"			"@_ZN13CTerrorPlayer19CreateRagdollEntityERK15CTakeDamageInfo"
+				"windows"		"\x55\x8B\xEC\x56\x8B\xF1\xE8\x2A\x2A\x2A\x2A\x50\xE8\x2A\x2A\x2A\x2A\x83\xC4\x04\x84\xC0\x74\x2A\x80\xBE\x2A\x2A\x2A\x2A\x00\x75\x2A\x56\xE8"
+			}
+		}
+	}
+}
