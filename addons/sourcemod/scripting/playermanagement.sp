@@ -6,19 +6,8 @@
 #include <left4dhooks>
 #include <colors>
 
-#define ZC_CHARGER 6
-#define ZC_TANK	   8
-
-#define GAMEDATA "l4d2_si_ability"
-
-public Plugin myinfo =
-{
-	name		= "Player Management Plugin",
-	author		= "CanadaRox",
-	description = "Player management!  Swap players/teams and spectate!",
-	version		= "7.1.4",
-	url			= ""
-};
+#define FIX_BOT_NAME			"k9Q6CK42"
+#define SPEC_MESSAGE_COOLDOWN	7.0
 
 enum L4D2Team
 {
@@ -26,12 +15,13 @@ enum L4D2Team
 	L4D2Team_Spectator,
 	L4D2Team_Survivor,
 	L4D2Team_Infected,
-	L4D2Team_L4D1_Survivor,	   // Probably for maps that contain survivors from the first part and from part 2
+	L4D2Team_L4D1_Survivor,
 
-	L4D2Team_Size	 // 5 size
+	L4D2Team_Size
 }
 
-static const L4D2Team oppositeTeamMap[view_as<int>(L4D2Team_Size)] = {
+static const L4D2Team g_eOppositeTeam[view_as<int>(L4D2Team_Size)] =
+{
 	L4D2Team_None,
 	L4D2Team_Spectator,
 	L4D2Team_Infected,
@@ -39,405 +29,354 @@ static const L4D2Team oppositeTeamMap[view_as<int>(L4D2Team_Size)] = {
 	L4D2Team_L4D1_Survivor
 };
 
-ConVar	 survivor_limit;
-ConVar	 z_max_player_zombies;
-ConVar	 sm_allow_spectate_command;
-ConVar	 g_cvarBlockInTank;
+ConVar
+	g_hCvarAllowSpectate,
+	g_hCvarBlockInTank,
+	g_hCvarSupressSpectate,
+	g_hCvarSurvivorLimit,
+	g_hCvarMaxPlayerZombies;
 
-L4D2Team pendingSwaps[MAXPLAYERS + 1];
-bool	 blockVotes[MAXPLAYERS + 1];
-bool	 isMapActive;
-Handle	 SpecTimer[MAXPLAYERS + 1];
+L4D2Team g_ePendingSwaps[MAXPLAYERS + 1];
 
-int		 m_queuedPummelAttacker = -1;
-ConVar	 l4d_pm_supress_spectate;
+bool
+	g_bRespectating[MAXPLAYERS + 1],
+	g_bMapActive;
 
-public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max)
+float g_fSpecMessageCooldownEnd[MAXPLAYERS + 1];
+
+public Plugin myinfo =
 {
-	isMapActive = late;
-	return APLRes_Success;
-}
+	name		= "Player Management Plugin",
+	author		= "CanadaRox, Sir",
+	description = "Add commands for swapping player teams and spectating.",
+	version		= "7.2",
+	url			= "https://github.com/SirPlease/L4D2-Competitive-Rework"
+};
 
 public void OnPluginStart()
 {
-	LoadGamedata();
-
 	LoadTranslation("common.phrases");
 	LoadTranslation("playermanagement.phrases");
 
-	RegAdminCmd("sm_swap", Swap_Cmd, ADMFLAG_KICK, "sm_swap <player1> [player2] ... [playerN] - swap all listed players to opposite teams");
-	RegAdminCmd("sm_swapto", SwapTo_Cmd, ADMFLAG_KICK, "sm_swapto [force] <teamnum> <player1> [player2] ... [playerN] - swap all listed players to <teamnum> (1,2, or 3)");
-	RegAdminCmd("sm_swapteams", SwapTeams_Cmd, ADMFLAG_KICK, "sm_swapteams - swap the players between both teams");
-	RegAdminCmd("sm_fixbots", FixBots_Cmd, ADMFLAG_BAN, "sm_fixbots - Spawns survivor bots to match survivor_limit");
-	RegConsoleCmd("sm_spectate", Spectate_Cmd, "Moves you to the spectator team");
-	RegConsoleCmd("sm_spec", Spectate_Cmd, "Moves you to the spectator team");
-	RegConsoleCmd("sm_s", Spectate_Cmd, "Moves you to the spectator team");
+	RegAdminCmd("sm_swap", Cmd_Swap, ADMFLAG_KICK, "sm_swap <player1> [player2] ... [playerN] - swap all listed players to opposite teams");
+	RegAdminCmd("sm_swapto", Cmd_SwapTo, ADMFLAG_KICK, "sm_swapto [force] <teamnum> <player1> [player2] ... [playerN] - swap all listed players to <teamnum> (1,2, or 3)");
+	RegAdminCmd("sm_swapteams", Cmd_SwapTeams, ADMFLAG_KICK, "sm_swapteams - swap the players between both teams");
+	RegAdminCmd("sm_fixbots", Cmd_FixBots, ADMFLAG_BAN, "sm_fixbots - Spawns survivor bots to match survivor_limit");
+	RegConsoleCmd("sm_spectate", Cmd_Spectate, "Moves you to the spectator team");
+	RegConsoleCmd("sm_spec", Cmd_Spectate, "Moves you to the spectator team");
+	RegConsoleCmd("sm_s", Cmd_Spectate, "Moves you to the spectator team");
 
-	sm_allow_spectate_command = CreateConVar("sm_allow_spectate_command", "1", "Allow players to use !spectate/!spec/!s");
-	g_cvarBlockInTank		  = CreateConVar("sm_blockspecintank", "0", "Block suvivors from switching to spect while in tank", FCVAR_NOTIFY, true, 0.0, true, 1.0);
-	AddCommandListener(TeamChange_Listener, "jointeam");
+	g_hCvarAllowSpectate = CreateConVar("sm_allow_spectate_command", "1", "Allow players to use !spectate/!spec/!s");
+	g_hCvarBlockInTank = CreateConVar("sm_blockspecintank", "0", "Block survivors from spectating while a Tank is in play", FCVAR_NOTIFY, true, 0.0, true, 1.0);
+	g_hCvarSupressSpectate = CreateConVar("l4d_pm_supress_spectate", "0", "Don't print messages when players spectate");
 
-	survivor_limit = FindConVar("survivor_limit");
-	survivor_limit.AddChangeHook(survivor_limitChanged);
+	g_hCvarSurvivorLimit = FindConVar("survivor_limit");
+	g_hCvarSurvivorLimit.AddChangeHook(ConVarChanged_SurvivorLimit);
+	g_hCvarMaxPlayerZombies = FindConVar("z_max_player_zombies");
 
-	z_max_player_zombies	= FindConVar("z_max_player_zombies");
-
-	l4d_pm_supress_spectate = CreateConVar("l4d_pm_supress_spectate", "0", "Don't print messages when players spectate");
-}
-
-void LoadGamedata()
-{
-	Handle hGamedata = LoadGameConfigFile(GAMEDATA);
-
-	if (!hGamedata)
-	{
-		SetFailState("Gamedata '%s.txt' missing or corrupt.", GAMEDATA);
-	}
-
-	m_queuedPummelAttacker = GameConfGetOffset(hGamedata, "CTerrorPlayer->m_queuedPummelAttacker");
-	if (m_queuedPummelAttacker == -1)
-	{
-		SetFailState("Failed to get offset 'CTerrorPlayer->m_queuedPummelAttacker'.");
-	}
-
-	delete hGamedata;
+	AddCommandListener(Listener_JoinTeam, "jointeam");
+	HookEvent("player_disconnect", Event_PlayerDisconnect);
 }
 
 public void OnPluginEnd()
 {
-	char name[MAX_NAME_LENGTH];
-	for (int i = 1; i <= MaxClients; ++i)
+	// Kick any still waiting fixbots when the plugin unloads
+	char sName[MAX_NAME_LENGTH];
+	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientConnected(i) && IsFakeClient(i) && GetClientName(i, name, sizeof name) && StrContains(name, "k9Q6CK42") != -1)
-		{
+		if (IsClientConnected(i) && IsFakeClient(i) && GetClientName(i, sName, sizeof(sName)) && StrContains(sName, FIX_BOT_NAME) != -1)
 			KickClient(i);
-		}
 	}
 }
 
 public void OnClientPutInServer(int client)
 {
-	blockVotes[client] = false;
+	g_bRespectating[client] = false;
+	g_fSpecMessageCooldownEnd[client] = 0.0;
 }
 
 public void OnMapStart()
 {
-	isMapActive = true;
-	HookEntityOutput("info_director", "OnGameplayStart", OnGameplayStart);
+	g_bMapActive = true;
+	HookEntityOutput("info_director", "OnGameplayStart", Output_OnGameplayStart);
 }
 
 public void OnMapEnd()
 {
-	isMapActive = false;
+	g_bMapActive = false;
 }
 
-void OnGameplayStart(const char[] output, int caller, int activator, float delay)
+public Action L4D_OnEnterGhostStatePre(int client)
 {
-	if (GetHumanCount()) FixBotCount();
+	return g_bRespectating[client] ? Plugin_Handled : Plugin_Continue;
 }
 
-Action FixBots_Cmd(int client, int args)
+public Action OnClientCommand(int client, int args)
 {
-	if (client != 0)
-	{
+	return g_bRespectating[client] ? Plugin_Handled : Plugin_Continue;
+}
+
+public Action OnClientSayCommand(int client, const char[] command, const char[] sArgs)
+{
+	return g_bRespectating[client] ? Plugin_Stop : Plugin_Continue;
+}
+
+void Output_OnGameplayStart(const char[] output, int caller, int activator, float delay)
+{
+	if (GetHumanCount())
+		FixBotCount();
+}
+
+void ConVarChanged_SurvivorLimit(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+	if (g_bMapActive && GetHumanCount())
+		FixBotCount();
+}
+
+Action Cmd_FixBots(int client, int args)
+{
+	if (client && !IsClientInGame(client))
+		return Plugin_Handled;
+
+	if (client)
 		CPrintToChatAll("%t %t", "Tag", "FixBot", client);
-	}
 	else
-	{
 		CPrintToChatAll("%t %t", "Tag", "FixBotConsole");
-	}
+
 	FixBotCount();
 	return Plugin_Handled;
 }
 
-void survivor_limitChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+Action Cmd_Spectate(int client, int args)
 {
-	if (isMapActive && GetHumanCount()) FixBotCount();
-}
-
-Action Spectate_Cmd(int client, int args)
-{
-	if (!sm_allow_spectate_command.BoolValue)
-	{
+	if (!g_hCvarAllowSpectate.BoolValue)
 		return Plugin_Handled;
-	}
 
 	if (!client || !IsClientInGame(client))
-	{
 		return Plugin_Handled;
-	}
 
 	L4D2Team team = GetClientTeamEx(client);
 	if (team == L4D2Team_Survivor)
 	{
-		if (g_cvarBlockInTank.BoolValue && L4D2_IsTankInPlay())
+		if (g_hCvarBlockInTank.BoolValue && L4D2_IsTankInPlay())
 		{
 			CPrintToChat(client, "%t %t", "Tag", "NoSnoop");
 			return Plugin_Handled;
 		}
 
-		if ((L4D2_GetInfectedAttacker(client) != -1 && !L4D_IsPlayerIncapacitated(client)) || GetPummelQueueAttacker(client) != -1)
+		if ((L4D2_GetInfectedAttacker(client) != -1 && !L4D_IsPlayerIncapacitated(client)) || L4D2_GetQueuedPummelAttacker(client) != -1)
 		{
 			CPrintToChat(client, "%t %t", "Tag", "WhileCapped");
 			return Plugin_Handled;
 		}
-		else
-		{
-			ChangeClientTeamEx(client, L4D2Team_Spectator, true);
-		}
+
+		ChangeClientTeamEx(client, L4D2Team_Spectator, true);
 	}
 	else if (team == L4D2Team_Infected)
 	{
-		if (GetZombieClass(client) != ZC_TANK && !IsGhost(client) && !IsChargerInCharge(client))
-		{
+		if (L4D2_GetPlayerZombieClass(client) == L4D2ZombieClass_Tank)
+			return Plugin_Handled;
+
+		if (!L4D_IsPlayerGhost(client) && !IsChargerInCharge(client))
 			ForcePlayerSuicide(client);
-		}
-		else if (GetZombieClass(client) == ZC_TANK) return Plugin_Handled;
+
 		ChangeClientTeamEx(client, L4D2Team_Spectator, true);
 	}
 	else
 	{
-		blockVotes[client] = true;
+		/*
+			Swap spectator to infected and then back to spectator.
+			We'll block their commands until the next frame to prevent abuse.
+		*/
+		g_bRespectating[client] = true;
 		ChangeClientTeamEx(client, L4D2Team_Infected, true);
-		CreateTimer(0.1, RespecDelay_Timer, client);
+		RequestFrame(Frame_Respectate, GetClientUserId(client));
 	}
 
-	if (!GetConVarBool(l4d_pm_supress_spectate) && team != L4D2Team_Spectator && SpecTimer[client] == INVALID_HANDLE)
+	float fNow = GetEngineTime();
+	if (fNow >= g_fSpecMessageCooldownEnd[client])
 	{
-		CPrintToChatAllEx(client, "%t %t", "Tag", "BecomeSpectator", client);
+		if (!g_hCvarSupressSpectate.BoolValue && team != L4D2Team_Spectator)
+			CPrintToChatAllEx(client, "%t %t", "Tag", "BecomeSpectator", client);
+
+		g_fSpecMessageCooldownEnd[client] = fNow + SPEC_MESSAGE_COOLDOWN;
 	}
 
-	if (SpecTimer[client] == INVALID_HANDLE) SpecTimer[client] = CreateTimer(7.0, SecureSpec, client);
 	return Plugin_Handled;
 }
 
-Action SecureSpec(Handle timer, any client)
+void Frame_Respectate(int userid)
 {
-	KillTimer(SpecTimer[client]);
-	SpecTimer[client] = INVALID_HANDLE;
-
-	return Plugin_Stop;
-}
-
-Action RespecDelay_Timer(Handle timer, any client)
-{
-	if (IsClientInGame(client))
+	int client = GetClientOfUserId(userid);
+	if (client && IsClientInGame(client))
 	{
 		ChangeClientTeamEx(client, L4D2Team_Spectator, true);
-		blockVotes[client] = false;
+		g_bRespectating[client] = false;
 	}
-
-	return Plugin_Stop;
 }
 
-public Action L4D_OnEnterGhostStatePre(int client)
+Action Listener_JoinTeam(int client, const char[] command, int argc)
 {
-	return blockVotes[client] ? Plugin_Handled : Plugin_Continue;
-}
-
-Action TeamChange_Listener(int client, const char[] command, int argc)
-{
-	// Invalid
-	if (!IsClientInGame(client) || argc < 1)
+	if (!client || !IsClientInGame(client) || argc < 1)
 		return Plugin_Handled;
 
-	// Not a jockey with a victim, don't care
-	if (GetClientTeamEx(client) != L4D2Team_Infected
-		|| GetZombieClass(client) != 5
-		|| GetEntProp(client, Prop_Send, "m_jockeyVictim") < 1)
-		return Plugin_Continue;
+	// Block a jockey from switching team while they have a victim, because the game doesn't handle it properly x)
+	if (GetClientTeamEx(client) == L4D2Team_Infected
+		&& L4D2_GetPlayerZombieClass(client) == L4D2ZombieClass_Jockey
+		&& GetEntProp(client, Prop_Send, "m_jockeyVictim") > 0)
+		return Plugin_Handled;
 
-	// Block Jockey from switching team.
-	return Plugin_Handled;
+	return Plugin_Continue;
 }
 
-public Action OnClientCommand(int client, int args)
+/*
+	Player controlled boomers will become AI and take damage from the leaving player, causing them to explode and bile survivors.
+	Basically all we do here is make the boomer commit seppuku before they fully disconnect (self-damage won't bile survivors).
+*/
+void Event_PlayerDisconnect(Event event, const char[] name, bool dontBroadcast)
 {
-	return blockVotes[client] ? Plugin_Handled : Plugin_Continue;
+	int client = GetClientOfUserId(event.GetInt("userid"));
+	if (!client || !IsClientInGame(client) || IsFakeClient(client) || GetClientTeamEx(client) != L4D2Team_Infected)
+		return;
+
+	if (IsPlayerAlive(client) && !L4D_IsPlayerGhost(client) && L4D2_GetPlayerZombieClass(client) == L4D2ZombieClass_Boomer)
+		ForcePlayerSuicide(client);
 }
 
-public Action OnClientSayCommand(int client, const char[] command, const char[] sArgs)
+Action Cmd_SwapTeams(int client, int args)
 {
-	return blockVotes[client] ? Plugin_Stop : Plugin_Continue;
-}
+	if (client && !IsClientInGame(client))
+		return Plugin_Handled;
 
-Action SwapTeams_Cmd(int client, int args)
-{
-	for (int cli = 1; cli <= MaxClients; cli++)
+	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(cli) && !IsFakeClient(cli) && IsPlayer(cli))
-		{
-			pendingSwaps[cli] = oppositeTeamMap[GetClientTeam(cli)];
-		}
+		if (IsClientInGame(i) && !IsFakeClient(i) && IsPlayer(i))
+			g_ePendingSwaps[i] = g_eOppositeTeam[GetClientTeam(i)];
 	}
+
 	ApplySwaps(client, false);
 	return Plugin_Handled;
 }
 
-bool IsGhost(int client)
+Action Cmd_Swap(int client, int args)
 {
-	return !!GetEntProp(client, Prop_Send, "m_isGhost", 1);
-}
+	if (client && !IsClientInGame(client))
+		return Plugin_Handled;
 
-bool IsChargerInCharge(int client)
-{
-	if (!IsPlayerAlive(client) || GetZombieClass(client) != ZC_CHARGER)
-		return false;
-
-	int ability = GetEntPropEnt(client, Prop_Send, "m_customAbility");
-	if (ability != -1 && GetEntProp(ability, Prop_Send, "m_isCharging"))
-		return true;
-
-	return GetEntPropEnt(client, Prop_Send, "m_carryVictim") != -1 || (GetEntityFlags(client) & FL_FROZEN);
-}
-
-Action Swap_Cmd(int client, int args)
-{
 	if (args < 1)
 	{
-		ReplyToCommand(client, "%t %t: sm_swap <player1> <player2> ... <playerN>", "Tag", "Usage");
+		CReplyToCommand(client, "%t %t: sm_swap <player1> <player2> ... <playerN>", "Tag", "Usage");
 		return Plugin_Handled;
 	}
 
-	char argbuf[MAX_NAME_LENGTH], target_name[MAX_TARGET_LENGTH];
-	int[] targets = new int[MaxClients + 1];
-	int	 target, targetCount;
-	bool tn_is_ml;
-
+	int[] iTargets = new int[MaxClients + 1];
 	for (int i = 1; i <= args; i++)
 	{
-		GetCmdArg(i, argbuf, sizeof(argbuf));
-		targetCount = ProcessTargetString(
-			argbuf,
-			0,
-			targets,
-			MaxClients + 1,
-			COMMAND_FILTER_NO_BOTS,
-			target_name,
-			sizeof(target_name),
-			tn_is_ml);
-
-		for (int j = 0; j < targetCount; j++)
+		int iTargetCount = GetArgTargets(i, iTargets, MaxClients + 1);
+		for (int j = 0; j < iTargetCount; j++)
 		{
-			target = targets[j];
-			if (IsClientInGame(target))
-			{
-				pendingSwaps[target] = oppositeTeamMap[GetClientTeamEx(target)];
-			}
+			if (IsClientInGame(iTargets[j]))
+				g_ePendingSwaps[iTargets[j]] = g_eOppositeTeam[GetClientTeamEx(iTargets[j])];
 		}
 	}
 
 	ApplySwaps(client, false);
-
 	return Plugin_Handled;
 }
 
-Action SwapTo_Cmd(int client, int args)
+Action Cmd_SwapTo(int client, int args)
 {
+	if (client && !IsClientInGame(client))
+		return Plugin_Handled;
+
 	if (args < 2)
 	{
-		ReplyToCommand(client, "%t %t: sm_swapto <teamnum> <player1> <player2> ... <playerN>\n%d = Spectators, %d = Survivors, %d = Infected", "Tag", "Usage", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
-		ReplyToCommand(client, "%t %t: sm_swapto force <teamnum> <player1> <player2> ... <playerN>\n%d = Spectators, %d = Survivors, %d = Infected", "Tag", "Usage", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
+		CReplyToCommand(client, "%t %t: sm_swapto <teamnum> <player1> <player2> ... <playerN>\n%d = Spectators, %d = Survivors, %d = Infected", "Tag", "Usage", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
+		CReplyToCommand(client, "%t %t: sm_swapto force <teamnum> <player1> <player2> ... <playerN>\n%d = Spectators, %d = Survivors, %d = Infected", "Tag", "Usage", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
 		return Plugin_Handled;
 	}
 
-	char argbuf[MAX_NAME_LENGTH];
-	bool force = false;
+	char sArg[MAX_NAME_LENGTH];
+	GetCmdArg(1, sArg, sizeof(sArg));
 
-	GetCmdArg(1, argbuf, sizeof(argbuf));
-	if (StrEqual(argbuf, "force"))
-	{
-		force = true;
-		GetCmdArg(2, argbuf, sizeof(argbuf));
-	}
+	bool bForce = StrEqual(sArg, "force");
+	if (bForce)
+		GetCmdArg(2, sArg, sizeof(sArg));
 
-	L4D2Team team = view_as<L4D2Team>(StringToInt(argbuf));
+	L4D2Team team = view_as<L4D2Team>(StringToInt(sArg));
 	if (team < L4D2Team_Spectator || team > L4D2Team_Infected)
 	{
-		ReplyToCommand(client, "%t %t", "Tag", "ValidTeams", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
+		CReplyToCommand(client, "%t %t", "Tag", "ValidTeams", L4D2Team_Spectator, L4D2Team_Survivor, L4D2Team_Infected);
 		return Plugin_Handled;
 	}
 
-	int[] targets = new int[MaxClients + 1];
-	int	 target, targetCount;
-	char target_name[MAX_TARGET_LENGTH];
-	bool tn_is_ml;
-
-	for (int i = force ? 3 : 2; i <= args; i++)
+	int[] iTargets = new int[MaxClients + 1];
+	for (int i = bForce ? 3 : 2; i <= args; i++)
 	{
-		GetCmdArg(i, argbuf, sizeof(argbuf));
-		targetCount = ProcessTargetString(
-			argbuf,
-			0,
-			targets,
-			MaxClients + 1,
-			COMMAND_FILTER_NO_BOTS,
-			target_name,
-			sizeof(target_name),
-			tn_is_ml);
-
-		for (int j = 0; j < targetCount; j++)
+		int iTargetCount = GetArgTargets(i, iTargets, MaxClients + 1);
+		for (int j = 0; j < iTargetCount; j++)
 		{
-			target = targets[j];
-			if (IsClientInGame(target))
-			{
-				pendingSwaps[target] = team;
-			}
+			if (IsClientInGame(iTargets[j]))
+				g_ePendingSwaps[iTargets[j]] = team;
 		}
 	}
 
-	ApplySwaps(client, force);
-
+	ApplySwaps(client, bForce);
 	return Plugin_Handled;
 }
 
-stock void ApplySwaps(int sender, bool force)
+void Frame_KickBot(int userid)
 {
-	L4D2Team clientTeam;
-	/* Swap everyone to spec first so we know the correct number of slots on the teams */
+	int client = GetClientOfUserId(userid);
+	if (client)
+		KickClient(client);
+}
+
+int GetArgTargets(int arg, int[] targets, int maxTargets)
+{
+	char sArg[MAX_NAME_LENGTH], sTargetName[MAX_TARGET_LENGTH];
+	bool bTnIsMl;
+
+	GetCmdArg(arg, sArg, sizeof(sArg));
+	return ProcessTargetString(sArg, 0, targets, maxTargets, COMMAND_FILTER_NO_BOTS, sTargetName, sizeof(sTargetName), bTnIsMl);
+}
+
+void ApplySwaps(int sender, bool force)
+{
+	// Move everyone to spectators first, so the team slot counts are right for the second pass.
 	for (int client = 1; client <= MaxClients; client++)
 	{
-		if (IsClientInGame(client))
-		{
-			clientTeam = GetClientTeamEx(client);
-			if (clientTeam != pendingSwaps[client] && pendingSwaps[client] != L4D2Team_None)
-			{
-				if (clientTeam == L4D2Team_Infected && GetZombieClass(client) != ZC_TANK && !IsChargerInCharge(client))
-					ForcePlayerSuicide(client);
-				ChangeClientTeamEx(client, L4D2Team_Spectator, true);
-			}
-		}
+		if (!IsClientInGame(client))
+			continue;
+
+		L4D2Team team = GetClientTeamEx(client);
+		if (team == g_ePendingSwaps[client] || g_ePendingSwaps[client] == L4D2Team_None)
+			continue;
+
+		if (team == L4D2Team_Infected && L4D2_GetPlayerZombieClass(client) != L4D2ZombieClass_Tank && !IsChargerInCharge(client))
+			ForcePlayerSuicide(client);
+
+		ChangeClientTeamEx(client, L4D2Team_Spectator, true);
 	}
 
-	/* Now lets try to put them on teams */
 	for (int client = 1; client <= MaxClients; client++)
 	{
-		if (IsClientInGame(client) && pendingSwaps[client] != L4D2Team_None)
-		{
-			if (!ChangeClientTeamEx(client, pendingSwaps[client], force))
-			{
-				if (sender > 0)
-				{
-					CPrintToChat(sender, "%t %t", "Tag", "CouldNotSwitched", client);
-				}
-			}
-			pendingSwaps[client] = L4D2Team_None;
-		}
-	}
+		if (!IsClientInGame(client) || g_ePendingSwaps[client] == L4D2Team_None)
+			continue;
 
-	/* Just in case MaxClients ever changes */
-	for (int i = MaxClients + 1; i <= MAXPLAYERS; i++)
-	{
-		pendingSwaps[i] = L4D2Team_None;
+		if (!ChangeClientTeamEx(client, g_ePendingSwaps[client], force) && sender > 0)
+			CPrintToChat(sender, "%t %t", "Tag", "CouldNotSwitched", client);
+
+		g_ePendingSwaps[client] = L4D2Team_None;
 	}
 }
 
-stock bool ChangeClientTeamEx(int client, L4D2Team team, bool force)
+bool ChangeClientTeamEx(int client, L4D2Team team, bool force)
 {
 	if (GetClientTeamEx(client) == team)
 		return true;
 
-	else if (!force && GetTeamHumanCount(team) == GetTeamMaxHumans(team))
+	if (!force && GetTeamHumanCount(team) == GetTeamMaxHumans(team))
 		return false;
 
 	if (team != L4D2Team_Survivor)
@@ -446,157 +385,121 @@ stock bool ChangeClientTeamEx(int client, L4D2Team team, bool force)
 		return true;
 	}
 
-	else
-	{
-		int bot = FindSurvivorBot();
-		if (bot > 0)
-		{
-			int flags = GetCommandFlags("sb_takecontrol");
-			SetCommandFlags("sb_takecontrol", flags & ~FCVAR_CHEAT);
-			FakeClientCommand(client, "sb_takecontrol");
-			SetCommandFlags("sb_takecontrol", flags);
-			return true;
-		}
-	}
-	return false;
+	int bot = FindSurvivorBot();
+	if (bot == -1)
+		return false;
+
+	L4D_SetHumanSpec(bot, client);
+	L4D_TakeOverBot(client);
+	return true;
 }
 
-stock int GetTeamHumanCount(L4D2Team team)
+int GetTeamHumanCount(L4D2Team team)
 {
-	int humans = 0;
-
+	int iHumans;
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && !IsFakeClient(client) && GetClientTeamEx(client) == team)
-		{
-			humans++;
-		}
+			iHumans++;
 	}
 
-	return humans;
+	return iHumans;
 }
 
-stock int GetHumanCount()
+int GetHumanCount()
 {
-	int humans = 0;
-
+	int iHumans;
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientConnected(client) && !IsFakeClient(client))
-		{
-			humans++;
-		}
+			iHumans++;
 	}
 
-	return humans;
+	return iHumans;
 }
 
-stock int GetTeamMaxHumans(L4D2Team team)
+int GetTeamMaxHumans(L4D2Team team)
 {
 	if (team == L4D2Team_Survivor)
-	{
-		return GetConVarInt(survivor_limit);
-	}
-	else if (team == L4D2Team_Infected)
-	{
-		return GetConVarInt(z_max_player_zombies);
-	}
+		return g_hCvarSurvivorLimit.IntValue;
+
+	if (team == L4D2Team_Infected)
+		return g_hCvarMaxPlayerZombies.IntValue;
+
 	return MaxClients;
 }
 
-/* return -1 if no bot found, clientid otherwise */
-stock int FindSurvivorBot()
+int FindSurvivorBot()
 {
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && IsFakeClient(client) && GetClientTeamEx(client) == L4D2Team_Survivor)
-		{
 			return client;
-		}
 	}
+
 	return -1;
 }
 
-stock bool IsPlayer(int client)
+bool IsPlayer(int client)
 {
 	L4D2Team team = GetClientTeamEx(client);
-	return (team == L4D2Team_Survivor || team == L4D2Team_Infected);
+	return team == L4D2Team_Survivor || team == L4D2Team_Infected;
 }
 
-stock int  GetZombieClass(int client) { return GetEntProp(client, Prop_Send, "m_zombieClass"); }
-
-stock void FixBotCount()
+bool IsChargerInCharge(int client)
 {
-	int survivor_count = 0;
+	if (!IsPlayerAlive(client) || L4D2_GetPlayerZombieClass(client) != L4D2ZombieClass_Charger)
+		return false;
+
+	int ability = GetEntPropEnt(client, Prop_Send, "m_customAbility");
+	if (ability != -1 && GetEntProp(ability, Prop_Send, "m_isCharging"))
+		return true;
+
+	return GetEntPropEnt(client, Prop_Send, "m_carryVictim") != -1 || !!(GetEntityFlags(client) & FL_FROZEN);
+}
+
+void FixBotCount()
+{
+	int iSurvivorCount;
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (IsClientInGame(client) && GetClientTeamEx(client) == L4D2Team_Survivor)
-		{
-			survivor_count++;
-		}
+			iSurvivorCount++;
 	}
-	int limit = GetConVarInt(survivor_limit);
-	if (survivor_count < limit)
+
+	int iLimit = g_hCvarSurvivorLimit.IntValue;
+	for (; iSurvivorCount < iLimit; iSurvivorCount++)
 	{
-		int bot;
-		for (; survivor_count < limit; survivor_count++)
+		int bot = CreateFakeClient(FIX_BOT_NAME);
+		if (bot)
 		{
-			bot = CreateFakeClient("k9Q6CK42");
-			if (bot != 0)
-			{
-				ChangeClientTeam(bot, view_as<int>(L4D2Team_Survivor));
-				RequestFrame(OnFrame_KickBot, GetClientUserId(bot));
-			}
+			ChangeClientTeam(bot, view_as<int>(L4D2Team_Survivor));
+			RequestFrame(Frame_KickBot, GetClientUserId(bot));
 		}
 	}
-	else if (survivor_count > limit)
+
+	for (int client = 1; client <= MaxClients && iSurvivorCount > iLimit; client++)
 	{
-		for (int client = 1; client <= MaxClients && survivor_count > limit; client++)
+		if (IsClientInGame(client) && IsFakeClient(client) && GetClientTeamEx(client) == L4D2Team_Survivor)
 		{
-			if (IsClientInGame(client) && GetClientTeamEx(client) == L4D2Team_Survivor)
-			{
-				if (IsFakeClient(client))
-				{
-					survivor_count--;
-					KickClient(client);
-				}
-			}
+			iSurvivorCount--;
+			KickClient(client);
 		}
 	}
 }
 
-void OnFrame_KickBot(int userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (client > 0) KickClient(client);
-}
-
-stock int GetPummelQueueAttacker(int client)
-{
-	return GetEntDataEnt2(client, m_queuedPummelAttacker);
-}
-
-stock L4D2Team GetClientTeamEx(int client)
+L4D2Team GetClientTeamEx(int client)
 {
 	return view_as<L4D2Team>(GetClientTeam(client));
 }
 
-/**
- * Check if the translation file exists
- *
- * @param translation       translation file name
- */
-stock void LoadTranslation(const char[] translation)
+void LoadTranslation(const char[] translation)
 {
-	char
-		sPath[PLATFORM_MAX_PATH],
-		sName[64];
-
+	char sPath[PLATFORM_MAX_PATH], sName[64];
 	FormatEx(sName, sizeof(sName), "translations/%s.txt", translation);
 	BuildPath(Path_SM, sPath, sizeof(sPath), sName);
 	if (!FileExists(sPath))
-	{
 		SetFailState("Missing translation file %s.txt", translation);
-	}
+
 	LoadTranslations(translation);
 }
