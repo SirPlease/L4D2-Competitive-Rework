@@ -8,7 +8,7 @@
 #include <sourcescramble>
 #include <collisionhook>
 
-#define PLUGIN_VERSION "1.22"
+#define PLUGIN_VERSION "1.23"
 
 public Plugin myinfo =
 {
@@ -73,7 +73,7 @@ enum
 	SAFEROOM_SPREAD_ALL
 };
 
-int g_iCvarSaferoomSpread, g_iSaferoomSpread, g_iMaxFlames;
+int g_iCvarSaferoomSpread, g_iSaferoomSpread, g_iMaxFlames, g_iMaxFlamesDeathSpit;
 bool g_bWaterCollision;
 float g_flTraceHeight, g_flPropDamage;
 
@@ -181,10 +181,18 @@ public void OnPluginStart()
 	CreateConVarHook("l4d2_spit_max_flames",
 					"10",
 					"Decides the max puddles a normal spit will create.\n"
-				...	"Minimum = 2, Game default = 10.",
+				...	"Game default = 10.",
 					FCVAR_NOTIFY|FCVAR_SPONLY,
-					true, 2.0, false, 0.0,
+					true, 0.0, false, 0.0,
 					CvarChange_MaxFlames);
+
+	CreateConVarHook("l4d2_deathspit_max_flames",
+					"2",
+					"Decides the max puddles a normal spit will create.\n"
+				...	"Game default = 2.",
+					FCVAR_NOTIFY|FCVAR_SPONLY,
+					true, 0.0, false, 0.0,
+					CvarChange_MaxFlamesDeathSpit);
 
 	CreateConVarHook("l4d2_spit_water_collision",
 					"0",
@@ -224,6 +232,11 @@ void CvarChange_TraceHeight(ConVar convar, const char[] oldValue, const char[] n
 void CvarChange_MaxFlames(ConVar convar, const char[] oldValue, const char[] newValue)
 {
 	g_iMaxFlames = convar.IntValue;
+}
+
+void CvarChange_MaxFlamesDeathSpit(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+	g_iMaxFlamesDeathSpit = convar.IntValue;
 }
 
 void CvarChange_WaterCollision(ConVar convar, const char[] oldValue, const char[] newValue)
@@ -364,7 +377,6 @@ Action SDK_OnThink(int entity)
 				if (!IsSaferoomSpreadAllowed(isStart))
 				{
 					maxflames = 2;
-					CreateTimer(0.3, Timer_FixInvisibleSpit, EntIndexToEntRef(entity), TIMER_FLAG_NO_MAPCHANGE);
 				}
 			}
 		}
@@ -417,11 +429,11 @@ Action SDK_OnThink(int entity)
 			{
 				TR_GetEndPosition(vEnd, tr);
 				TeleportEntity(entity, vEnd, NULL_VECTOR, NULL_VECTOR);
-				CreateTimer(0.3, Timer_FixInvisibleSpit, EntIndexToEntRef(entity), TIMER_FLAG_NO_MAPCHANGE);
 			}
 
 			delete tr;
 		}
+		L4D2Direct_SetInfernoMaxFlames(entity, g_iMaxFlamesDeathSpit);
 	}
 
 	SDKUnhook(entity, SDKHook_Think, SDK_OnThink);
@@ -431,21 +443,6 @@ Action SDK_OnThink(int entity)
 bool TraceRayFilter_NoPlayers(int entity, int contentsMask, any self)
 {
 	return entity != self && (!entity || entity > MaxClients);
-}
-
-Action Timer_FixInvisibleSpit(Handle timer, int entRef)
-{
-	int entity = EntRefToEntIndex(entRef);
-	if (IsValidEdict(entity))
-	{
-		// Big chance that puddles with max 2 flames get the latter one invisible.
-		if (GetEntProp(entity, Prop_Send, "m_fireCount") == 2)
-		{
-			SetEntProp(entity, Prop_Send, "m_fireCount", 1);
-			L4D2Direct_SetInfernoMaxFlames(entity, 1);
-		}
-	}
-	return Plugin_Stop;
 }
 
 float GetDepthBeneathWater(const float vecStart[3])
