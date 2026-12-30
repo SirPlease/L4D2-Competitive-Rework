@@ -112,7 +112,7 @@ public Plugin myinfo =
 	name = "[L4D2] Special Infected Sound Fixes",
 	author = "Sir, Alan",
 	description = "Makes Special Infected voice lines more consistent and audible to nearby Survivors.",
-	version = "1.0",
+	version = "1.1",
 	url = "https://github.com/SirPlease/L4D2-Competitive-Rework"
 };
 
@@ -205,9 +205,10 @@ Action Hook_NormalSound(int clients[MAXPLAYERS], int &numClients, char sample[PL
 		/*
 			A hard landing (CTerrorGameRules::FlPlayerFallDamage) plays common/null.wav on the voice channel,
 			which cuts off whatever voice line the Special Infected was playing.
+			We use the health check because we want the null.wav to still play when the Infected is about to die as it needs to prevent alive sounds from playing.
 		*/
 		if (StrContains(sample, "common/null.wav", false) != -1)
-			return g_hCvarLanding.BoolValue && IsPlayerAlive(entity) && !GetEntProp(entity, Prop_Send, "m_isGhost") ? Plugin_Stop : Plugin_Continue;
+			return g_hCvarLanding.BoolValue && IsPlayerAlive(entity) && GetClientHealth(entity) > 0 && !GetEntProp(entity, Prop_Send, "m_isGhost") ? Plugin_Stop : Plugin_Continue;
 
 		// Vocalize emits its sound before returning, so this is the clip a pain line in progress picked.
 		if (g_bPainLine[entity])
