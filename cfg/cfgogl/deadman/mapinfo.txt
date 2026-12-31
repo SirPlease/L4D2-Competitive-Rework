@@ -1185,8 +1185,8 @@
         "start_extra_dist"  "123.490318"
         "end_point"         "-3424.100586 1176.238281 440.031250"
         "end_dist"          "389.248535"
-        "tank_ban_flow"
         "max_distance"      "600"
+        "tank_ban_flow"
         {
             "1"
             {
