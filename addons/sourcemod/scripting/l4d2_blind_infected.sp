@@ -11,6 +11,8 @@
 #define ENT_CHECK_SLICE 0.1
 #define ENT_CHECK_SLICES 10
 
+#define ROUNDSTART_DELAY 1.2
+
 #define TRACE_TOLERANCE 75.0
 #define MAX_ENTS 2048
 
@@ -60,7 +62,7 @@ public Plugin myinfo =
 	name = "Blind Infected",
 	author = "CanadaRox, ProdigySim, A1m`, Ferks-FK",
 	description = "Hides specified weapons from the infected team until they are (possibly) visible to one of the survivors to prevent SI scouting the map",
-	version = "1.2.3",
+	version = "1.2.4",
 	url = "https://github.com/SirPlease/L4D2-Competitive-Rework"
 };
 
@@ -130,11 +132,20 @@ void ClearAll()
 void RoundStart_Event(Event hEvent, const char[] sEventName, bool bDontBroadcast)
 {
 	ClearAll();
-	CreateTimer(1.2, RoundStartDelay_Timer, _, TIMER_FLAG_NO_MAPCHANGE);
+	CreateTimer(ROUNDSTART_DELAY, RoundStartDelay_Timer, GetGameTime(), TIMER_FLAG_NO_MAPCHANGE);
 }
 
-Action RoundStartDelay_Timer(Handle hTimer)
+Action RoundStartDelay_Timer(Handle hTimer, float fStartTime)
 {
+	/*
+		Timers keep running on a server nobody has joined yet, but the game clock stands still and some items haven't
+		spawned. The margin only covers rounding.
+	*/
+	if (GetGameTime() - fStartTime < ROUNDSTART_DELAY - 0.01) {
+		CreateTimer(0.1, RoundStartDelay_Timer, fStartTime, TIMER_FLAG_NO_MAPCHANGE);
+		return Plugin_Stop;
+	}
+
 	// Entity indices can have gaps, so GetEntityCount() is not a valid upper bound.
 	int iMax = GetMaxEntities();
 
