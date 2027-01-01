@@ -24,480 +24,381 @@
 
 #include <sourcemod>
 #include <sdktools>
-#include <left4dhooks>
-#include <l4d2util_stocks>
+#include <dhooks>
+#include <sourcescramble>
 
-#define SURVIVOR_RUNSPEED 220.0
-#define TEAM_SURVIVORS 2
-#define TEAM_INFECTED 3
-#define Z_TANK 8
+#define GAMEDATA_FILE		"l4d2_slowdown_control"
+#define KEY_WATER			"CDirector::Update::WaterSlowsMovement"
+#define KEY_RUN_SPEED		"CTerrorPlayer::GetRunTopSpeed"
+#define KEY_CROUCH_SPEED	"CTerrorPlayer::GetCrouchTopSpeed"
+#define CROUCH_TRIGGER_NAME	"l4d2_slowdown_crouch_speed"
+
+#define SURVIVOR_RUN_SPEED	220.0
+#define TANK_CHECK_DELAY	0.1
+
+#define TEAM_SURVIVOR		2
+#define TEAM_INFECTED		3
+#define CLASS_TANK			8
+
+enum struct GunSlowdown
+{
+	ConVar hPercent;
+	float fMinDamage;
+	float fMaxDamage;
+	bool bQuadratic;
+}
 
 ConVar
-	hCvarSdPistolMod,
-	hCvarSdDeagleMod,
-	hCvarSdUziMod,
-	hCvarSdMacMod,
-	hCvarSdAkMod,
-	hCvarSdM4Mod,
-	hCvarSdScarMod,
-	hCvarSdPumpMod,
-	hCvarSdChromeMod,
-	hCvarSdAutoMod,
-	hCvarSdRifleMod,
-	hCvarSdScoutMod,
-	hCvarSdMilitaryMod,
-	hCvarSdGunfireSi,
-	hCvarSdGunfireTank,
-	hCvarSdInwaterTank,
-	hCvarSdInwaterSurvivor,
-	hCvarSdInwaterDuringTank,
-	hCvarSurvivorLimpspeed,
-	hCvarTankSpeedVS,
-	hCvarCrouchSpeedMod,
-	hCvarJockeyMinMoundedSpeed;
+	g_hCvarGunfireSI,
+	g_hCvarGunfireTank,
+	g_hCvarWaterTank,
+	g_hCvarWaterSurvivors,
+	g_hCvarWaterDuringTank,
+	g_hCvarCrouchMod;
+
+DynamicDetour
+	g_hDetourRunSpeed,
+	g_hDetourCrouchSpeed;
+
+MemoryPatch
+	g_hPatchWater;
+
+StringMap
+	g_hGuns;
 
 int
-	iSurvLimpHealth;
+	g_iOff_WaterLevel;
 
 float
-	fTankWaterSpeed,
-	fSurvWaterSpeed,
-	fSurvWaterSpeedDuringTank,
-	fTankRunSpeed,
-	fCrouchSpeedMod,
-	fJockeyMinMountedSpeed;
+	g_fWaterSpeedSurvivor,
+	g_fWaterSpeedTank,
+	g_fCrouchMod;
 
 bool
-	tankInPlay = false,
-	bFoundCrouchTrigger = false,
-	bPlayerInCrouchTrigger[MAXPLAYERS + 1];
+	g_bLateLoad,
+	g_bTankInPlay,
+	g_bCrouchTriggers,
+	g_bInCrouchTrigger[MAXPLAYERS + 1],
+	g_bRunSpeedDetoured,
+	g_bCrouchSpeedDetoured;
 
 public Plugin myinfo =
 {
 	name = "L4D2 Slowdown Control",
 	author = "Visor, Sir, darkid, Forgetest, A1m`, Derpduck",
-	version = "2.7.1",
-	description = "Manages the water/gunfire slowdown for both teams",
+	description = "Manages the water/gunfire slowdown for both teams and the crouch speed inside map triggers",
+	version = "3.0",
 	url = "https://github.com/SirPlease/L4D2-Competitive-Rework"
 };
 
+public APLRes AskPluginLoad2(Handle hMyself, bool bLate, char[] sError, int iErrMax)
+{
+	g_bLateLoad = bLate;
+	return APLRes_Success;
+}
+
 public void OnPluginStart()
 {
-	hCvarSdGunfireSi = CreateConVar("l4d2_slowdown_gunfire_si", "0.0", "Maximum slowdown from gunfire for SI (-1: native slowdown; 0.0: No slowdown, 0.01-1.0: 1%%-100%% slowdown)", _, true, -1.0, true, 1.0);
-	hCvarSdGunfireTank = CreateConVar("l4d2_slowdown_gunfire_tank", "0.2", "Maximum slowdown from gunfire for the Tank (-1: native slowdown; 0.0: No slowdown, 0.01-1.0: 1%%-100%% slowdown)", _, true, -1.0, true, 1.0);
-	hCvarSdInwaterTank = CreateConVar("l4d2_slowdown_water_tank", "-1", "Maximum tank speed in the water (-1: ignore setting; 0: default; 210: default Tank Speed)", _, true, -1.0);
-	hCvarSdInwaterSurvivor = CreateConVar("l4d2_slowdown_water_survivors", "-1", "Maximum survivor speed in the water outside of Tank fights (-1: ignore setting; 0: default; 220: default Survivor speed)", _, true, -1.0);
-	hCvarSdInwaterDuringTank = CreateConVar("l4d2_slowdown_water_survivors_during_tank", "0", "Maximum survivor speed in the water during Tank fights (0: ignore setting; 220: default Survivor speed)", _, true, 0.0);
-	hCvarCrouchSpeedMod = CreateConVar("l4d2_slowdown_crouch_speed_mod", "1.0", "Modifier of player crouch speed when inside a designated trigger, 75 is the defualt for everyone (1: default speed)", _, true, 0.0);
-	
-	hCvarSdPistolMod = CreateConVar("l4d2_slowdown_pistol_percent", "0.0", "Pistols cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdDeagleMod = CreateConVar("l4d2_slowdown_deagle_percent", "0.1", "Deagles cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdUziMod = CreateConVar("l4d2_slowdown_uzi_percent", "0.8", "Unsilenced uzis cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdMacMod = CreateConVar("l4d2_slowdown_mac_percent", "0.8", "Silenced Uzis cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdAkMod = CreateConVar("l4d2_slowdown_ak_percent", "0.8", "AKs cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdM4Mod = CreateConVar("l4d2_slowdown_m4_percent", "0.8", "M4s cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdScarMod = CreateConVar("l4d2_slowdown_scar_percent", "0.8", "Scars cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdPumpMod = CreateConVar("l4d2_slowdown_pump_percent", "0.5", "Pump Shotguns cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdChromeMod = CreateConVar("l4d2_slowdown_chrome_percent", "0.5", "Chrome Shotguns cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdAutoMod = CreateConVar("l4d2_slowdown_auto_percent", "0.5", "Auto Shotguns cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdRifleMod = CreateConVar("l4d2_slowdown_rifle_percent", "0.1", "Hunting Rifles cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdScoutMod = CreateConVar("l4d2_slowdown_scout_percent", "0.1", "Scouts cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
-	hCvarSdMilitaryMod = CreateConVar("l4d2_slowdown_military_percent", "0.1", "Military Rifles cause this much slowdown * l4d2_slowdown_gunfire at maximum damage.");
+	LoadGameData();
 
-	hCvarSurvivorLimpspeed = FindConVar("survivor_limp_health");
-	hCvarTankSpeedVS = FindConVar("z_tank_speed_vs");
-	hCvarJockeyMinMoundedSpeed = FindConVar("z_jockey_min_mounted_speed");
-	
-	hCvarSdInwaterTank.AddChangeHook(OnConVarChanged);
-	hCvarSdInwaterSurvivor.AddChangeHook(OnConVarChanged);
-	hCvarSdInwaterDuringTank.AddChangeHook(OnConVarChanged);
-	hCvarSurvivorLimpspeed.AddChangeHook(OnConVarChanged);
-	hCvarTankSpeedVS.AddChangeHook(OnConVarChanged);
-	hCvarJockeyMinMoundedSpeed.AddChangeHook(OnConVarChanged);
-	hCvarCrouchSpeedMod.AddChangeHook(OnConVarChanged);
+	g_hCvarGunfireSI = CreateConVar("l4d2_slowdown_gunfire_si", "0.0", "Maximum slowdown from gunfire for SI (-1: native slowdown; 0.0: No slowdown, 0.01-1.0: 1%-100% slowdown)", _, true, -1.0, true, 1.0);
+	g_hCvarGunfireTank = CreateConVar("l4d2_slowdown_gunfire_tank", "0.2", "Maximum slowdown from gunfire for the Tank (-1: native slowdown; 0.0: No slowdown, 0.01-1.0: 1%-100% slowdown)", _, true, -1.0, true, 1.0);
+	g_hCvarWaterTank = CreateConVar("l4d2_slowdown_water_tank", "-1", "Tank speed in the water (-1 or 0: game default, water doesn't slow the Tank; any other value: that speed)", _, true, -1.0);
+	g_hCvarWaterSurvivors = CreateConVar("l4d2_slowdown_water_survivors", "-1", "Survivor speed in the water outside of Tank fights (-1: ignore setting; 0 or 220: no water slowdown; any other value: that speed for a healthy Survivor)", _, true, -1.0);
+	g_hCvarWaterDuringTank = CreateConVar("l4d2_slowdown_water_survivors_during_tank", "0", "Survivor speed in the water during Tank fights (0: ignore setting; 220: no water slowdown; any other value: that speed for a healthy Survivor)", _, true, 0.0);
+	g_hCvarCrouchMod = CreateConVar("l4d2_slowdown_crouch_speed_mod", "1.0", "Modifier of player crouch speed when inside a designated trigger, 75 is the default for everyone (1: default speed)", _, true, 0.0);
 
-	HookEvent("tank_spawn", TankSpawn, EventHookMode_PostNoCopy);
-	HookEvent("round_start", RoundStart, EventHookMode_PostNoCopy);
-	HookEvent("player_hurt", PlayerHurt);
-	HookEvent("player_death", TankDeath);
-}
+	g_hGuns = new StringMap();
+	AddGun("pistol", "l4d2_slowdown_pistol_percent", "0.0", "Pistols", 9.0, 32.0, false);
+	AddGun("pistol_magnum", "l4d2_slowdown_deagle_percent", "0.1", "Deagles", 19.0, 78.0, false);
+	AddGun("smg", "l4d2_slowdown_uzi_percent", "0.8", "Unsilenced uzis", 9.0, 19.0, true);
+	AddGun("smg_silenced", "l4d2_slowdown_mac_percent", "0.8", "Silenced Uzis", 0.0, 24.0, true);
+	AddGun("rifle_ak47", "l4d2_slowdown_ak_percent", "0.8", "AKs", 0.0, 57.0, true);
+	AddGun("rifle", "l4d2_slowdown_m4_percent", "0.8", "M4s", 0.0, 32.0, true);
+	AddGun("rifle_desert", "l4d2_slowdown_scar_percent", "0.8", "Scars", 1.0, 43.0, true);
+	AddGun("pumpshotgun", "l4d2_slowdown_pump_percent", "0.5", "Pump Shotguns", 2.0, 13.0, true);
+	AddGun("shotgun_chrome", "l4d2_slowdown_chrome_percent", "0.5", "Chrome Shotguns", 2.0, 15.0, true);
+	AddGun("autoshotgun", "l4d2_slowdown_auto_percent", "0.5", "Auto Shotguns", 2.0, 19.0, true);
+	AddGun("shotgun_spas", "l4d2_slowdown_auto_percent", "0.5", "Auto Shotguns", 3.0, 23.0, true);
+	AddGun("hunting_rifle", "l4d2_slowdown_rifle_percent", "0.1", "Hunting Rifles", 90.0, 90.0, false);
+	AddGun("sniper_scout", "l4d2_slowdown_scout_percent", "0.1", "Scouts", 90.0, 90.0, false);
+	AddGun("sniper_military", "l4d2_slowdown_military_percent", "0.1", "Military Rifles", 90.0, 90.0, false);
 
-public void OnConfigsExecuted()
-{
-	CvarsToType();
-}
+	g_hCvarWaterTank.AddChangeHook(CvarChanged_Speed);
+	g_hCvarWaterSurvivors.AddChangeHook(CvarChanged_Speed);
+	g_hCvarWaterDuringTank.AddChangeHook(CvarChanged_Speed);
+	g_hCvarCrouchMod.AddChangeHook(CvarChanged_Speed);
 
-void OnConVarChanged(ConVar convar, const char[] oldValue, const char[] newValue)
-{
-	CvarsToType();
-}
+	HookEvent("round_start", Event_RoundStart, EventHookMode_PostNoCopy);
+	HookEvent("tank_spawn", Event_TankSpawn, EventHookMode_PostNoCopy);
+	HookEvent("player_death", Event_PlayerGone);
+	HookEvent("player_disconnect", Event_PlayerGone);
+	HookEvent("player_hurt", Event_PlayerHurt);
 
-void CvarsToType()
-{
-	fTankWaterSpeed = hCvarSdInwaterTank.FloatValue;
-	fSurvWaterSpeed = hCvarSdInwaterSurvivor.FloatValue;
-	fSurvWaterSpeedDuringTank = hCvarSdInwaterDuringTank.FloatValue;
-	iSurvLimpHealth = hCvarSurvivorLimpspeed.IntValue;
-	fTankRunSpeed = hCvarTankSpeedVS.FloatValue;
-	fCrouchSpeedMod = hCvarCrouchSpeedMod.FloatValue;
-	fJockeyMinMountedSpeed = hCvarJockeyMinMoundedSpeed.FloatValue;
-}
-
-void TankSpawn(Event event, const char[] name, bool dontBroadcast) 
-{
-	if (!tankInPlay) {
-		tankInPlay = true;
-		if (fSurvWaterSpeedDuringTank > 0.0) {
-			PrintToChatAll("\x05Water Slowdown\x01 has been reduced while Tank is in play.");
-		}
+	if (g_bLateLoad)
+	{
+		g_bTankInPlay = IsAnyTankAlive();
+		HookCrouchTriggers();
 	}
+
+	ApplySpeeds();
 }
 
-void TankDeath(Event event, const char[] name, bool dontBroadcast)
+public void OnPluginEnd()
 {
-	int client = GetClientOfUserId(GetEventInt(event, "userid"));
-	if (client > 0 && IsInfected(client) && IsTank(client)) {
-		CreateTimer(0.1, Timer_CheckTank);
-	}
+	// The Director puts the map's own water setting back on its next tick.
+	g_hPatchWater.Disable();
+	SetDetour(g_hDetourRunSpeed, DTR_GetRunTopSpeed_Post, g_bRunSpeedDetoured, false);
+	SetDetour(g_hDetourCrouchSpeed, DTR_GetCrouchTopSpeed_Post, g_bCrouchSpeedDetoured, false);
 }
 
-Action Timer_CheckTank(Handle timer)
+void CvarChanged_Speed(ConVar convar, const char[] sOldValue, const char[] sNewValue)
 {
-	int tankclient = FindTankClient();
-	if (!tankclient || !IsPlayerAlive(tankclient)) {
-		tankInPlay = false;
-		if (fSurvWaterSpeedDuringTank > 0.0) {
-			PrintToChatAll("\x05Water Slowdown\x01 has been restored to normal.");
-		}
-	}
+	ApplySpeeds();
+}
+
+void Event_RoundStart(Event event, const char[] sName, bool bDontBroadcast)
+{
+	g_bTankInPlay = false;
+	HookCrouchTriggers();
+	ApplySpeeds();
+}
+
+// Also fires when a player or a bot takes over a Tank.
+void Event_TankSpawn(Event event, const char[] sName, bool bDontBroadcast)
+{
+	if (!g_bTankInPlay)
+		SetTankInPlay(true, "\x05Water Slowdown\x01 has been reduced while Tank is in play.");
+}
+
+/*
+	player_disconnect covers a Tank that is kicked instead of killed (confogl_remove_escape_tank).
+	The delay lets the bot or player that takes over from a leaving Tank spawn first.
+*/
+void Event_PlayerGone(Event event, const char[] sName, bool bDontBroadcast)
+{
+	int client = GetClientOfUserId(event.GetInt("userid"));
+
+	if (client && IsTank(client))
+		CreateTimer(TANK_CHECK_DELAY, Timer_CheckTank, _, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+Action Timer_CheckTank(Handle hTimer)
+{
+	if (g_bTankInPlay && !IsAnyTankAlive())
+		SetTankInPlay(false, "\x05Water Slowdown\x01 has been restored to normal.");
 
 	return Plugin_Stop;
 }
 
-void RoundStart(Event event, const char[] name, bool dontBroadcast)
+void SetTankInPlay(bool bInPlay, const char[] sMessage)
 {
-	tankInPlay = false;
-	HookCrouchTriggers();
+	g_bTankInPlay = bInPlay;
+	ApplySpeeds();
+
+	// Outside of a Tank fight, 0 means the same speed as 220 and -1 means the game's own water slowdown.
+	float fNormal = g_hCvarWaterSurvivors.FloatValue;
+	if (fNormal == 0.0)
+		fNormal = SURVIVOR_RUN_SPEED;
+
+	float fDuringTank = g_hCvarWaterDuringTank.FloatValue;
+	if (fDuringTank > 0.0 && fDuringTank != fNormal)
+		PrintToChatAll(sMessage);
 }
 
-// Hook trigger_multiple entities that are named "l4d2_slowdown_crouch_speed"
+void ApplySpeeds()
+{
+	float fSpeed = g_bTankInPlay ? g_hCvarWaterDuringTank.FloatValue : g_hCvarWaterSurvivors.FloatValue;
+
+	// 0 leaves the water to the game during a Tank fight, but turns the slowdown off outside of one.
+	if (g_bTankInPlay ? fSpeed > 0.0 : fSpeed >= 0.0)
+		g_hPatchWater.Enable();
+	else
+		g_hPatchWater.Disable();
+
+	g_fWaterSpeedSurvivor = fSpeed > 0.0 ? fSpeed : SURVIVOR_RUN_SPEED;
+	g_fWaterSpeedTank = g_hCvarWaterTank.FloatValue;
+	g_fCrouchMod = g_hCvarCrouchMod.FloatValue;
+
+	SetDetour(g_hDetourRunSpeed, DTR_GetRunTopSpeed_Post, g_bRunSpeedDetoured, g_fWaterSpeedSurvivor != SURVIVOR_RUN_SPEED || g_fWaterSpeedTank > 0.0);
+	SetDetour(g_hDetourCrouchSpeed, DTR_GetCrouchTopSpeed_Post, g_bCrouchSpeedDetoured, g_bCrouchTriggers && g_fCrouchMod != 1.0);
+}
+
+MRESReturn DTR_GetRunTopSpeed_Post(int client, DHookReturn hReturn)
+{
+	if (!IsClientInGame(client) || !GetEntData(client, g_iOff_WaterLevel, 1))
+		return MRES_Ignored;
+
+	if (GetClientTeam(client) == TEAM_SURVIVOR)
+	{
+		// Every other state (limping, scoped, adrenaline, etc.) has its own speed, except a jockeyed Survivor at full health
+		if (view_as<float>(hReturn.Value) != SURVIVOR_RUN_SPEED || GetEntPropEnt(client, Prop_Send, "m_jockeyAttacker") != -1)
+			return MRES_Ignored;
+
+		hReturn.Value = g_fWaterSpeedSurvivor;
+		return MRES_Override;
+	}
+
+	if (g_fWaterSpeedTank > 0.0 && IsTank(client))
+	{
+		hReturn.Value = g_fWaterSpeedTank;
+		return MRES_Override;
+	}
+
+	return MRES_Ignored;
+}
+
+MRESReturn DTR_GetCrouchTopSpeed_Post(int client, DHookReturn hReturn)
+{
+	if (!g_bInCrouchTrigger[client] || !IsClientInGame(client) || !(GetEntityFlags(client) & FL_ONGROUND))
+		return MRES_Ignored;
+
+	hReturn.Value = view_as<float>(hReturn.Value) * g_fCrouchMod;
+	return MRES_Override;
+}
+
 void HookCrouchTriggers()
 {
-	bFoundCrouchTrigger = false;
+	g_bCrouchTriggers = false;
 
-	// Reset array
-	for (int i = 1; i <= MaxClients; i++) {
-		bPlayerInCrouchTrigger[i] = false;
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		g_bInCrouchTrigger[i] = false;
 	}
 
-	int iEntity = -1;
-	char targetname[128];
+	int entity = -1;
+	char sTargetName[64];
 
-	while ((iEntity = FindEntityByClassname(iEntity, "trigger_multiple")) != -1) {
-		GetEntPropString(iEntity, Prop_Data, "m_iName", targetname, sizeof(targetname));
+	while ((entity = FindEntityByClassname(entity, "trigger_multiple")) != -1)
+	{
+		GetEntPropString(entity, Prop_Data, "m_iName", sTargetName, sizeof(sTargetName));
 
-		if (StrEqual(targetname, "l4d2_slowdown_crouch_speed", false)) {
-			HookSingleEntityOutput(iEntity, "OnStartTouch", CrouchSpeedStartTouch);
-			HookSingleEntityOutput(iEntity, "OnEndTouch", CrouchSpeedEndTouch);
-
-			bFoundCrouchTrigger = true;
-		}
-	}
-}
-
-void CrouchSpeedStartTouch(const char[] output, int caller, int activator, float delay)
-{
-	if (0 < activator <= MaxClients && IsClientInGame(activator)) {
-		bPlayerInCrouchTrigger[activator] = true;
-	}
-}
-
-void CrouchSpeedEndTouch(const char[] output, int caller, int activator, float delay)
-{
-	if (0 < activator <= MaxClients && IsClientInGame(activator)) {
-		bPlayerInCrouchTrigger[activator] = false;
-	}
-}
-
-/**
- *
- * Slowdown from gunfire: Tank & SI
- *
-**/
-void PlayerHurt(Event event, const char[] name, bool dontBroadcast)
-{
-	int client = GetClientOfUserId(GetEventInt(event, "userid"));
-	if (client > 0 && IsInfected(client)) {
-		float slowdown = IsTank(client) ? GetActualValue(hCvarSdGunfireTank) : GetActualValue(hCvarSdGunfireSi);
-		if (slowdown == 1.0) {
-			ApplySlowdown(client, slowdown);
-		} else if (slowdown > 0.0) {
-			int damage = GetEventInt(event, "dmg_health");
-			char weapon[64];
-			GetEventString(event, "weapon", weapon, sizeof(weapon));
-
-			float scale;
-			float modifier;
-			GetScaleAndModifier(scale, modifier, weapon, damage);
-			ApplySlowdown(client, 1 - modifier * scale * slowdown);
-		}
-	}
-}
-
-/**
- *
- * Slowdown from water: Tank & Survivors
- *
-**/
-public Action L4D_OnGetRunTopSpeed(int client, float &retVal)
-{
-	if (!IsClientInGame(client)) { 
-		return Plugin_Continue;
-	}
-	
-	if (~GetEntityFlags(client) & FL_INWATER) {
-		return Plugin_Continue;
-	}
-	
-	switch (GetClientTeam(client)) {
-		case TEAM_SURVIVORS: {
-			// Speed of tongue victim isn't affected by water,
-			// only decided by ConVar "tongue_victim_max_speed".
-			if (GetEntPropEnt(client, Prop_Send, "m_tongueOwner") != -1) {
-				return Plugin_Continue;
-			}
-			
-			float fHealth = L4D_GetTempHealth(client) + GetClientHealth(client);
-			
-			// Jockey victim gets slowdown by water, while we're not slowing down them.
-			if (GetEntPropEnt(client, Prop_Send, "m_jockeyAttacker") != -1) {
-				// Additionally check for g_pGameRules->m_bWaterSlowdownEnabled?
-				// Perhaps unnecessary due to what's going to be done.
-				
-				if ((tankInPlay && fSurvWaterSpeedDuringTank != 0.0) || fSurvWaterSpeed != -1.0) {
-					// TODO: As a reminder when we decide to normalize speed of jockeyed survivors
-					// Speed = 220.0 * max(HP Rate, z_jockey_min_mounted_speed)
-					float fRate = fHealth / GetEntProp(client, Prop_Send, "m_iMaxHealth");
-					retVal = SURVIVOR_RUNSPEED * (fRate > fJockeyMinMountedSpeed ? fRate : fJockeyMinMountedSpeed);
-					return Plugin_Handled;
-				}
-				
-				return Plugin_Continue;
-			}
-			
-			// Adrenaline = Don't care, don't mess with it.
-			// Limping = 260 speed (both in water and on the ground)
-			// Healthy = 260 speed (both in water and on the ground)
-			bool bAdrenaline = !!GetEntProp(client, Prop_Send, "m_bAdrenalineActive");
-			if (bAdrenaline || RoundToFloor(fHealth) < iSurvLimpHealth) {
-				return Plugin_Continue;
-			}
-			
-			// speed of survivors in water during Tank fights
-			if (tankInPlay) {
-				if (fSurvWaterSpeedDuringTank == 0.0) {
-					return Plugin_Continue; // Vanilla YEEEEEEEEEEEEEEEs
-				} else {
-					retVal = fSurvWaterSpeedDuringTank;
-					return Plugin_Handled;
-				}
-			} else if (fSurvWaterSpeed != -1.0) { // speed of survivors in water outside of Tank fights
-				// slowdown off
-				if (fSurvWaterSpeed == 0.0) {
-					retVal = SURVIVOR_RUNSPEED;
-					return Plugin_Handled;
-				} else { // specific speed
-					retVal = fSurvWaterSpeed;
-					return Plugin_Handled;
-				}
-			}
-		}
-		case TEAM_INFECTED: {
-			if (IsTank(client)) {
-				// Only bother the actual speed if player is a tank moving in water
-				if (fTankWaterSpeed != -1.0) {
-					// slowdown off
-					if (fTankWaterSpeed == 0.0) {
-						retVal = fTankRunSpeed;
-						return Plugin_Handled;
-					} else {// specific speed
-						retVal = fTankWaterSpeed;
-						return Plugin_Handled;
-					}
-				}
-			}
-		}
-	}
-	
-	return Plugin_Continue;
-}
-
-/**
- *
- * Slowdown from crouching: All players
- *
-**/
-public Action L4D_OnGetCrouchTopSpeed(int client, float &retVal)
-{
-	if (fCrouchSpeedMod == 1.0 || !bFoundCrouchTrigger || !IsClientInGame(client)) {
-		return Plugin_Continue;
-	}
-
-	if (bPlayerInCrouchTrigger[client]) {
-		if (GetEntityFlags(client) & FL_ONGROUND) {
-			retVal *= fCrouchSpeedMod; // 75 * modifier
-			return Plugin_Handled;
-		}
-	}
-
-	return Plugin_Continue;
-}
-
-// The old slowdown plugin's cvars weren't quite intuitive, so I'll try to fix it this time
-float GetActualValue(ConVar cvar)
-{
-	float value = GetConVarFloat(cvar);
-	if (value == -1.0) { // native slowdown
-		return -1.0;
-	}
-	
-	if (value == 0.0) { // slowdown off
-		return 1.0;
-	}
-	
-	return L4D2Util_ClampFloat(value, 0.01, 2.0); // slowdown multiplier
-}
-
-void ApplySlowdown(int client, float value)
-{
-	if (value == -1.0) {
-		return;
-	}
-	
-	SetEntPropFloat(client, Prop_Send, "m_flVelocityModifier", value);
-}
-
-void GetScaleAndModifier(float &scale, float &modifier, const char[] weapon, int damage)
-{
-	// If max slowdown is 20%, and tank takes 10 damage from a chrome shotgun shell, they recieve:
-	//// 1 - .5 * 0.434 * .2 = 0.9566 -> 95.6% base speed, or 4.4% slowdown.
-	// If max slowdown is 20%, and tank takes 6 damage from a silenced uzi bullet, they recieve:
-	//// 1 - .8 * 0.0625 * .2 = 0.99 -> 99% base speed, or 1% slowdown.
-
-	// Weapon  | Max | Min
-	// Pistol  | 32  | 9
-	// Deagle  | 78  | 19
-	// Uzi     | 19  | 9
-	// Mac     | 24  | 0 <- Deals no damage at long range.
-	// AK      | 57  | 0 <- Deals no damage at long range.
-	// M4      | 32  | 0
-	// Scar    | 43  | 1
-	// Pump    | 13  | 2
-	// Chrome  | 15  | 2
-	// Auto    | 19  | 2
-	// Spas    | 23  | 3
-	// HR      | 90  | 90 <- No fall-off
-	// Scout   | 90  | 90 <- No fall-off
-	// Military| 90  | 90 <- No fall-off
-	// SMGs and Shotguns are using quadratic scaling, meaning that shooting long ranged is punished more harshly.
-	float fDamage = float(damage);
-	if (strcmp(weapon, "melee") == 0) {
-		// Melee damage scales with tank health, so don't bother handling it here.
-		scale = 1.0;
-		modifier = 0.0;
-	} else if (strcmp(weapon, "pistol") == 0) {
-		scale = fScaleFloat(fDamage, 9.0, 32.0);
-		modifier = GetConVarFloat(hCvarSdPistolMod);
-	} else if (strcmp(weapon, "pistol_magnum") == 0) {
-		scale = fScaleFloat(fDamage, 19.0, 78.0);
-		modifier = GetConVarFloat(hCvarSdDeagleMod);
-	} else if (strcmp(weapon, "smg") == 0) {
-		scale = fScaleFloat2(fDamage, 9.0, 19.0);
-		modifier = GetConVarFloat(hCvarSdUziMod);
-	} else if (strcmp(weapon, "smg_silenced") == 0) {
-		scale = fScaleFloat2(fDamage, 0.0, 24.0);
-		modifier = GetConVarFloat(hCvarSdMacMod);
-	} else if (strcmp(weapon, "rifle_ak47") == 0) {
-		scale = fScaleFloat2(fDamage, 0.0, 57.0);
-		modifier = GetConVarFloat(hCvarSdAkMod);
-	} else if (strcmp(weapon, "rifle") == 0) {
-		scale = fScaleFloat2(fDamage, 0.0, 32.0);
-		modifier = GetConVarFloat(hCvarSdM4Mod);
-	} else if (strcmp(weapon, "rifle_desert") == 0) {
-		scale = fScaleFloat2(fDamage, 1.0, 43.0);
-		modifier = GetConVarFloat(hCvarSdScarMod);
-	} else if (strcmp(weapon, "pumpshotgun") == 0) {
-		scale = fScaleFloat2(fDamage, 2.0, 13.0);
-		modifier = GetConVarFloat(hCvarSdPumpMod);
-	} else if (strcmp(weapon, "shotgun_chrome") == 0) {
-		scale = fScaleFloat2(fDamage, 2.0, 15.0);
-		modifier = GetConVarFloat(hCvarSdChromeMod);
-	} else if (strcmp(weapon, "autoshotgun") == 0) {
-		scale = fScaleFloat2(fDamage, 2.0, 19.0);
-		modifier = GetConVarFloat(hCvarSdAutoMod);
-	} else if (strcmp(weapon, "shotgun_spas") == 0) {
-		scale = fScaleFloat2(fDamage, 3.0, 23.0);
-		modifier = GetConVarFloat(hCvarSdAutoMod);
-	} else if (strcmp(weapon, "hunting_rifle") == 0) {
-		scale = fScaleFloat(fDamage, 90.0, 90.0);
-		modifier = GetConVarFloat(hCvarSdRifleMod);
-	} else if (strcmp(weapon, "sniper_scout") == 0) {
-		scale = fScaleFloat(fDamage, 90.0, 90.0);
-		modifier = GetConVarFloat(hCvarSdScoutMod);
-	} else if (strcmp(weapon, "sniper_military") == 0) {
-		scale = fScaleFloat(fDamage, 90.0, 90.0);
-		modifier = GetConVarFloat(hCvarSdMilitaryMod);
-	} else {
-		scale = 1.0;
-		modifier = 0.0;
-	}
-}
-
-int FindTankClient()
-{
-	for (int i = 1; i <= MaxClients; i++) {
-		if (!IsInfected(i) || !IsTank(i) || !IsPlayerAlive(i)) {
+		if (!StrEqual(sTargetName, CROUCH_TRIGGER_NAME, false))
 			continue;
-		}
-		
-		return i; // Found tank, return
+
+		HookSingleEntityOutput(entity, "OnStartTouch", Output_CrouchTrigger);
+		HookSingleEntityOutput(entity, "OnEndTouch", Output_CrouchTrigger);
+		g_bCrouchTriggers = true;
 	}
-	return 0;
 }
 
-bool IsInfected(int client)
+void Output_CrouchTrigger(const char[] sOutput, int caller, int activator, float fDelay)
 {
-	return (IsClientInGame(client) && GetClientTeam(client) == TEAM_INFECTED);
+	if (0 < activator <= MaxClients)
+		g_bInCrouchTrigger[activator] = StrEqual(sOutput, "OnStartTouch");
+}
+
+void Event_PlayerHurt(Event event, const char[] sName, bool bDontBroadcast)
+{
+	int client = GetClientOfUserId(event.GetInt("userid"));
+
+	if (!client || GetClientTeam(client) != TEAM_INFECTED)
+		return;
+
+	float fMaxSlowdown = IsTank(client) ? g_hCvarGunfireTank.FloatValue : g_hCvarGunfireSI.FloatValue;
+
+	if (fMaxSlowdown < 0.0)
+		return;
+
+	float fModifier = 1.0;
+
+	if (fMaxSlowdown > 0.0)
+	{
+		char sWeapon[32];
+		event.GetString("weapon", sWeapon, sizeof(sWeapon));
+
+		// Anything that isn't in the list, melee included, doesn't slow.
+		GunSlowdown gun;
+		if (g_hGuns.GetArray(sWeapon, gun, sizeof(gun)))
+			fModifier -= gun.hPercent.FloatValue * GetDamageScale(gun, float(event.GetInt("dmg_health"))) * fMaxSlowdown;
+
+		/*
+			The *_percent cvars have no upper limit. A negative modifier gives a negative top speed, which
+			turns a standing player's velocity into NaN. At 0 the player stops and recovers 1/3 per second.
+		*/
+		if (fModifier < 0.0)
+			fModifier = 0.0;
+	}
+
+	SetEntPropFloat(client, Prop_Send, "m_flVelocityModifier", fModifier);
+}
+
+// 0.0 at the gun's minimum damage, 1.0 at its maximum.
+float GetDamageScale(const GunSlowdown gun, float fDamage)
+{
+	if (fDamage >= gun.fMaxDamage)
+		return 1.0;
+
+	if (fDamage <= gun.fMinDamage)
+		return 0.0;
+
+	if (gun.bQuadratic)
+		return (fDamage * fDamage - gun.fMinDamage * gun.fMinDamage) / (gun.fMaxDamage * gun.fMaxDamage - gun.fMinDamage * gun.fMinDamage);
+
+	return (fDamage - gun.fMinDamage) / (gun.fMaxDamage - gun.fMinDamage);
+}
+
+void AddGun(const char[] sWeapon, const char[] sCvar, const char[] sDefault, const char[] sLabel, float fMinDamage, float fMaxDamage, bool bQuadratic)
+{
+	char sDescription[128];
+	FormatEx(sDescription, sizeof(sDescription), "%s causes this much slowdown * l4d2_slowdown_gunfire at maximum damage.", sLabel);
+
+	GunSlowdown gun;
+	gun.hPercent = CreateConVar(sCvar, sDefault, sDescription);
+	gun.fMinDamage = fMinDamage;
+	gun.fMaxDamage = fMaxDamage;
+	gun.bQuadratic = bQuadratic;
+	g_hGuns.SetArray(sWeapon, gun, sizeof(gun));
+}
+
+bool IsAnyTankAlive()
+{
+	for (int i = 1; i <= MaxClients; i++)
+	{
+		if (IsTank(i) && IsPlayerAlive(i))
+			return true;
+	}
+
+	return false;
 }
 
 bool IsTank(int client)
 {
-	return (GetEntProp(client, Prop_Send, "m_zombieClass") == Z_TANK);
+	return IsClientInGame(client) && GetClientTeam(client) == TEAM_INFECTED && GetEntProp(client, Prop_Send, "m_zombieClass") == CLASS_TANK;
 }
 
-float fScaleFloat(float inc, float low, float high)
+void SetDetour(DynamicDetour hDetour, DHookCallback fnCallback, bool &bDetoured, bool bEnable)
 {
-	/*
-	 * This macros has been removed because it is considered unsafe.
-	 * Besides, there are problems when assembling in sourcemod 1.11.
-	 * The compiler ignores the data type when assembling.
-	 *
-	 * Linear scale %0 between %1 and %2.
-	 * #define SCALE(%0,%1,%2) CLAMP((%0-%1)/(%2-%1), 0.0, 1.0)
-	*/
-	float fCalculations = ((inc - low) / (high - low));
-	return L4D2Util_ClampFloat(fCalculations, 0.0, 1.0);
+	if (bEnable == bDetoured)
+		return;
+
+	bDetoured = bEnable;
+
+	if (bEnable)
+		hDetour.Enable(Hook_Post, fnCallback);
+	else
+		hDetour.Disable(Hook_Post, fnCallback);
 }
 
-float fScaleFloat2(float inc, float low, float high)
+void LoadGameData()
 {
-	/*
-	 * This macros has been removed because it is considered unsafe.
-	 * Besides, there are problems when assembling in sourcemod 1.11.
-	 * The compiler ignores the data type when assembling.
-	 *
-	 * Quadratic scale %0 between %1 and %2
-	* #define SCALE2(%0,%1,%2) SCALE(%0*%0, %1*%1, %2*%2)
-	*/
-	return fScaleFloat((inc * inc), (low * low), (high * high));
+	GameData hGameData = new GameData(GAMEDATA_FILE);
+
+	g_hPatchWater = MemoryPatch.CreateFromConf(hGameData, KEY_WATER);
+	if (g_hPatchWater == null || !g_hPatchWater.Validate())
+		SetFailState("Failed to validate patch \"" ... KEY_WATER ... "\"");
+
+	g_hDetourRunSpeed = DynamicDetour.FromConf(hGameData, KEY_RUN_SPEED);
+	if (g_hDetourRunSpeed == null)
+		SetFailState("Missing detour \"" ... KEY_RUN_SPEED ... "\"");
+
+	g_hDetourCrouchSpeed = DynamicDetour.FromConf(hGameData, KEY_CROUCH_SPEED);
+	if (g_hDetourCrouchSpeed == null)
+		SetFailState("Missing detour \"" ... KEY_CROUCH_SPEED ... "\"");
+
+	delete hGameData;
+
+	g_iOff_WaterLevel = FindSendPropInfo("CTerrorPlayer", "m_nWaterLevel");
+	if (g_iOff_WaterLevel <= 0)
+		SetFailState("Missing netprop \"CTerrorPlayer::m_nWaterLevel\"");
 }

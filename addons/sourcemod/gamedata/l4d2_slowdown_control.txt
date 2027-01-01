@@ -1,0 +1,82 @@
+"Games"
+{
+	"left4dead2"
+	{
+		"MemPatches"
+		{
+			/*
+				The Director asks the map scripts for WaterSlowsMovement every tick and stores the answer
+				in the networked gamerules bool that GetRunTopSpeed reads on the server and on the client:
+
+					test	eax, eax
+					setne	al / bl			; patched to setb: test always clears the carry flag, so this stores 0
+					cmp		m_bWaterSlowdownEnabled, al / bl
+			*/
+			"CDirector::Update::WaterSlowsMovement"
+			{
+				"signature"		"CDirector::Update::WaterSlowsMovement"
+				"linux"
+				{
+					"offset"	"2h"
+					"verify"	"\x0F\x95"
+					"patch"		"\x0F\x92"
+				}
+				"windows"
+				{
+					"offset"	"10h"
+					"verify"	"\x0F\x95"
+					"patch"		"\x0F\x92"
+				}
+			}
+		}
+
+		"Functions"
+		{
+			"CTerrorPlayer::GetRunTopSpeed"
+			{
+				"signature"		"CTerrorPlayer::GetRunTopSpeed"
+				"callconv"		"thiscall"
+				"return"		"float"
+				"this"			"entity"
+			}
+
+			"CTerrorPlayer::GetCrouchTopSpeed"
+			{
+				"signature"		"CTerrorPlayer::GetCrouchTopSpeed"
+				"callconv"		"thiscall"
+				"return"		"float"
+				"this"			"entity"
+			}
+		}
+
+		"Signatures"
+		{
+			// Not a function start: the code around the "WaterSlowsMovement" GetScriptValue call in CDirector::Update.
+			"CDirector::Update::WaterSlowsMovement"
+			{
+				"library"	"server"
+				"linux"		"\x85\xC0\x0F\x2A\xC0\x89\xC6\x3A\x83\x2A\x2A\x2A\x2A\x74\x2A\xE8\x2A\x2A\x2A\x2A\x89\xF0\x88\x83"
+				/* 85 C0 0F ? C0 89 C6 3A 83 ? ? ? ? 74 ? E8 ? ? ? ? 89 F0 88 83 */
+				"windows"	"\x6A\x01\x68\x2A\x2A\x2A\x2A\x8B\xCE\xE8\x2A\x2A\x2A\x2A\x85\xC0\x0F\x2A\xC3\x38\x9F\x2A\x2A\x2A\x2A\x74\x2A\xE8"
+				/* 6A 01 68 ? ? ? ? 8B CE E8 ? ? ? ? 85 C0 0F ? C3 38 9F ? ? ? ? 74 ? E8 */
+			}
+
+			// The first instructions of both functions are wildcards: left4dhooks overwrites them when it detours them.
+			"CTerrorPlayer::GetRunTopSpeed"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK13CTerrorPlayer14GetRunTopSpeedEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x56\x8B\xF1\x8B\x06\x8B\x90\x2A\x2A\x2A\x2A\xFF\xD2\x84\xC0\x74\x0D\xA1\x2A\x2A\x2A\x2A\xD9\x40\x2C\x5E\x8B\xE5\x5D\xC3\x8B\x8E\x2A\x2A\x2A\x2A\x53\xC1\xE9\x03"
+				/* ? ? ? ? ? ? 56 8B F1 8B 06 8B 90 ? ? ? ? FF D2 84 C0 74 0D A1 ? ? ? ? D9 40 2C 5E 8B E5 5D C3 8B 8E ? ? ? ? 53 C1 E9 03 */
+			}
+
+			"CTerrorPlayer::GetCrouchTopSpeed"
+			{
+				"library"	"server"
+				"linux"		"@_ZNK13CTerrorPlayer17GetCrouchTopSpeedEv"
+				"windows"	"\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x2A\x74\x06\x5E\xE9\x2A\x2A\x2A\x2A\xE8\x2A\x2A\x2A\x2A\x83\xF8\x03\x75\x0A\xA1\x2A\x2A\x2A\x2A\xD9\x40\x2C\x5E\xC3"
+				/* ? ? ? ? ? ? ? ? ? ? 74 06 5E E9 ? ? ? ? E8 ? ? ? ? 83 F8 03 75 0A A1 ? ? ? ? D9 40 2C 5E C3 */
+			}
+		}
+	}
+}
