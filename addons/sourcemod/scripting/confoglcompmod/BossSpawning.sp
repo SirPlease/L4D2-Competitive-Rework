@@ -41,6 +41,7 @@ void BS_OnModuleStart()
 	HookEvent("witch_spawn", BS_WitchSpawn);
 	HookEvent("round_end", BS_RoundEnd, EventHookMode_PostNoCopy);
 	HookEvent("finale_start", BS_FinaleStart, EventHookMode_PostNoCopy);
+	HookEvent("gauntlet_finale_start", BS_FinaleStart, EventHookMode_PostNoCopy); // Gauntlets (c5m5, c13m4) fire this instead of finale_start
 
 	GetCurrentMap(BS_sMap, sizeof(BS_sMap));
 }

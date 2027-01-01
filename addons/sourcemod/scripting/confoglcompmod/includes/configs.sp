@@ -59,24 +59,24 @@ bool SetCustomCfg(const char[] cfgname)
 		return true;
 	}
 
-	FormatEx(customCfgPath, sizeof(customCfgPath), "%s%s%c%s", cfgPath, customCfgDir, DirSeparator, cfgname);
-	if (!DirExists(customCfgPath)) {
-		Debug_LogError(CONFIGS_MODULE_NAME, "Custom config directory %s does not exist!", customCfgPath);
-		// Revert customCfgPath
-		customCfgPath[0] = 0;
+	// A running match still needs customCfgPath to unload, so it only changes once the new path is known to be good.
+	char newCfgPath[PLATFORM_MAX_PATH];
+	FormatEx(newCfgPath, sizeof(newCfgPath), "%s%s%c%s", cfgPath, customCfgDir, DirSeparator, cfgname);
+	if (!DirExists(newCfgPath)) {
+		Debug_LogError(CONFIGS_MODULE_NAME, "Custom config directory %s does not exist!", newCfgPath);
 		return false;
 	}
 
-	int thislen = strlen(customCfgPath);
-	if ((thislen + 1) < sizeof(customCfgPath)) {
-		customCfgPath[thislen] = DirSeparator;
-		customCfgPath[(thislen + 1)] = 0;
+	int thislen = strlen(newCfgPath);
+	if ((thislen + 1) < sizeof(newCfgPath)) {
+		newCfgPath[thislen] = DirSeparator;
+		newCfgPath[(thislen + 1)] = 0;
 	} else {
-		Debug_LogError(CONFIGS_MODULE_NAME, "Custom config directory %s path too long!", customCfgPath);
-		customCfgPath[0] = 0;
+		Debug_LogError(CONFIGS_MODULE_NAME, "Custom config directory %s path too long!", newCfgPath);
 		return false;
 	}
 
+	strcopy(customCfgPath, sizeof(customCfgPath), newCfgPath);
 	strcopy(customCfgName, sizeof(customCfgName), cfgname);
 	hCustomConfig.SetString(cfgname);
 

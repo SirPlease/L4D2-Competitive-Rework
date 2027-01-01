@@ -113,9 +113,6 @@ static void _EnforceCliSettings_QueryReply(QueryCookie cookie, int client, ConVa
 									CLS_MODULE_NAME, client, cvarName, fCvarVal, clsetting.CLSE_hasMin, \
 										clsetting.CLSE_min, clsetting.CLSE_hasMax, clsetting.CLSE_max);
 
-				CPrintToChatAll("{blue}[{default}Confogl{blue}] {olive}%L{default} was kicked for having an illegal value for '{green}%s{default}' {blue}({default}%f{blue})", \
-									client, cvarName, fCvarVal);
-
 				char kickMessage[256] = "Illegal Client Value for ";
 				Format(kickMessage, sizeof(kickMessage), "%s%s (%.2f)", kickMessage, cvarName, fCvarVal);
 
@@ -127,7 +124,19 @@ static void _EnforceCliSettings_QueryReply(QueryCookie cookie, int client, ConVa
 					Format(kickMessage, sizeof(kickMessage), "%s, Max %.2f", kickMessage, clsetting.CLSE_max);
 				}
 
+				// The client stays in game until the next frame, so the announcement can still use them.
 				KickClient(client, "%s", kickMessage);
+
+				/*
+					Color tags are parsed after the name is filled in, and a second team color throws.
+					An extra {olive} code (the color the name is in) behind each brace breaks up any tag in the name without showing.
+				*/
+				char sName[256];
+				FormatEx(sName, sizeof(sName), "%L", client);
+				ReplaceString(sName, sizeof(sName), "{", "{\x05");
+
+				CPrintToChatAll("{blue}[{default}Confogl{blue}] {olive}%s{default} was kicked for having an illegal value for '{green}%s{default}' {blue}({default}%f{blue})", \
+									sName, cvarName, fCvarVal);
 			}
 			case CLSA_Log: {
 				LogMessage("[%s] Client %L has a bad %s value (%f). Min: %d %f Max: %d %f", \
@@ -234,8 +243,12 @@ static Action _TrackClientCvar_Cmd(int args)
 
 static Action _ResetTracking_Cmd(int args)
 {
+	// Refused quietly, the matchmode's cfgs run again on every map.
 	if (ClientSettingsCheckTimer != null) {
-		PrintToServer("Can't reset tracking in the middle of a match");
+		if (IsDebugEnabled()) {
+			LogMessage("[%s] Attempt to reset tracking during a match!", CLS_MODULE_NAME);
+		}
+
 		return Plugin_Handled;
 	}
 
@@ -254,22 +267,29 @@ static Action _StartClientChecking_Cmd(int args)
 
 static void _StartTracking()
 {
-	if (IsPluginEnabled() && ClientSettingsCheckTimer == null) {
+	if (!IsPluginEnabled()) {
+		PrintToServer("Can't start client tracking without an active match");
+		return;
+	}
+
+	if (ClientSettingsCheckTimer != null) {
 		if (IsDebugEnabled()) {
-			LogMessage("[%s] Starting repeating check timer", CLS_MODULE_NAME);
+			LogMessage("[%s] Tracking has already been started", CLS_MODULE_NAME);
 		}
 
-		ClientSettingsCheckTimer = CreateTimer(CLIENT_CHECK_INTERVAL, _CheckClientSettings_Timer, _, TIMER_REPEAT);
-	} else {
-		PrintToServer("Can't start plugin tracking or tracking already started");
+		return;
 	}
+
+	if (IsDebugEnabled()) {
+		LogMessage("[%s] Starting repeating check timer", CLS_MODULE_NAME);
+	}
+
+	ClientSettingsCheckTimer = CreateTimer(CLIENT_CHECK_INTERVAL, _CheckClientSettings_Timer, _, TIMER_REPEAT);
 }
 
 static void _AddClientCvar(const char[] cvar, bool hasMin, float min, bool hasMax, float max, int action)
 {
 	if (ClientSettingsCheckTimer != null) {
-		PrintToServer("Can't track new cvars in the middle of a match");
-
 		if (IsDebugEnabled()) {
 			LogMessage("[%s] Attempt to track new cvar %s during a match!", CLS_MODULE_NAME, cvar);
 		}

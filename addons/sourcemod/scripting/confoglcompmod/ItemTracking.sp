@@ -4,6 +4,7 @@
 #define __item_tracking_included
 
 #define IT_MODULE_NAME			"ItemTracking"
+#define IT_ROUNDSTART_DELAY		1.0
 
 #define PF_KEEP        0
 #define PF_CULL_WINDOW 1
@@ -230,11 +231,15 @@ static void _IT_RoundStartEvent(Event hEvent, const char[] sEventName, bool bDon
 
     // Mapstart happens after round_start most of the time, so we need to wait for g_bIsRound1Over.
     // Plus, we don't want to have conflicts with EntityRemover.
-    CreateTimer(1.0, IT_RoundStartTimer, _, TIMER_FLAG_NO_MAPCHANGE);
+    CreateTimer(IT_ROUNDSTART_DELAY, IT_RoundStartTimer, GetGameTime(), TIMER_FLAG_NO_MAPCHANGE);
 }
 
-static Action IT_RoundStartTimer(Handle hTimer)
+static Action IT_RoundStartTimer(Handle hTimer, float fStartTime)
 {
+    if (IsRoundStartTooEarly(IT_RoundStartTimer, fStartTime, IT_ROUNDSTART_DELAY)) {
+        return Plugin_Stop;
+    }
+
     if (!g_bIsRound1Over) {
         // Round1
         if (IsModuleEnabled()) {

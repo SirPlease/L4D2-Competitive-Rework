@@ -65,7 +65,10 @@ static Action CVS_SetCvars_Cmd(int args)
 	}
 
 	if (bTrackingStarted) {
-		PrintToServer("Tracking has already been started");
+		if (IsDebugEnabled()) {
+			LogMessage("[%s] Tracking has already been started", CVS_MODULE_NAME);
+		}
+
 		return Plugin_Handled;
 	}
 

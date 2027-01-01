@@ -75,6 +75,28 @@ stock bool IsPluginEnabled(bool bSetStatus = false, bool bStatus = false)
 	return bIsPluginEnabled;
 }
 
+/**
+ * @brief Puts a round start timer off until the game clock has run for fDelay seconds since round_start.
+ *
+ * Game time doesn't tick on a server nobody has joined yet, but sourcemod timers keep running.
+ * The map only spawns some of its items once the clock runs, so normally sourcemod timers would run too early and fail to find items.
+ *
+ * @param fnTimer		The timer callback to run again
+ * @param fStartTime	Game time at round_start
+ * @param fDelay		Delay the timer was created with
+ * @return				True if the callback should stop here, because it runs again later
+ */
+stock bool IsRoundStartTooEarly(Timer fnTimer, float fStartTime, float fDelay)
+{
+	// The margin only covers rounding. The map still spawns items 0.2s after round_start, so 0.3s can't become 0.2s.
+	if (GetGameTime() - fStartTime >= fDelay - 0.01) {
+		return false;
+	}
+
+	CreateTimer(0.1, fnTimer, fStartTime, TIMER_FLAG_NO_MAPCHANGE);
+	return true;
+}
+
 stock int GetSurvivorPermanentHealth(int client)
 {
 	return GetEntProp(client, Prop_Send, "m_iHealth");

@@ -10,6 +10,7 @@
 #endif
 
 #define WI_MODULE_NAME						"WepInfo"
+#define WI_ROUNDSTART_DELAY					0.3
 
 #define MODEL_PREFIX						"models/w_models/weapons/w_"
 #define MODEL_SURFIX						".mdl"
@@ -1205,7 +1206,7 @@ static void WI_GetMapInfo()
 
 static void WI_RoundStart_Event(Event hEvent, const char[] sEventName, bool bDontBroadcast)
 {
-	CreateTimer(0.3, WI_RoundStartLoop, _, TIMER_FLAG_NO_MAPCHANGE);
+	CreateTimer(WI_ROUNDSTART_DELAY, WI_RoundStartLoop, GetGameTime(), TIMER_FLAG_NO_MAPCHANGE);
 }
 
 static void WI_RoundEnd_Event(Event hEvent, const char[] sEventName, bool bDontBroadcast)
@@ -1213,9 +1214,9 @@ static void WI_RoundEnd_Event(Event hEvent, const char[] sEventName, bool bDontB
 	Weapon_bUpdateMapInfo = true;
 }
 
-static Action WI_RoundStartLoop(Handle hTimer)
+static Action WI_RoundStartLoop(Handle hTimer, float fStartTime)
 {
-	if (!IsPluginEnabled()) {
+	if (!IsPluginEnabled() || IsRoundStartTooEarly(WI_RoundStartLoop, fStartTime, WI_ROUNDSTART_DELAY)) {
 		return Plugin_Stop;
 	}
 
