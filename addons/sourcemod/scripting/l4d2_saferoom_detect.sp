@@ -2,6 +2,7 @@
 
 #include <sourcemod>
 #include <sdktools>
+#include <left4dhooks>
 #undef REQUIRE_PLUGIN
 #include <confogl>
 
@@ -27,6 +28,9 @@ static const String:MAPINFO_PATH[] = "configs/saferoominfo.txt";
     Changelog
     =========
     
+        0.0.9
+            - Fixed maps that aren't in saferoominfo.txt not using mapinfo.txt if confogl was loaded after us.
+
         0.0.8
             - Replace lgofnoc with confogl.
     
@@ -51,7 +55,7 @@ public Plugin:myinfo =
     name = "Precise saferoom detection",
     author = "Tabun, devilesk",
     description = "Allows checks whether a coordinate/entity/player is in start or end saferoom (uses saferoominfo.txt).",
-    version = "0.0.8",
+    version = "0.0.9",
     url = "https://github.com/devilesk/rl4d2l-plugins"
 }
 
@@ -97,9 +101,14 @@ public APLRes:AskPluginLoad2(Handle:myself, bool:late, String:error[], err_max)
 	return APLRes_Success;
 }
 
-public OnAllPluginsLoaded()
+public OnLibraryAdded(const String:name[])
 {
-    g_bLGOIsAvailable = LibraryExists("confogl");
+    if (StrEqual(name, "confogl")) { g_bLGOIsAvailable = true; }
+}
+
+public OnLibraryRemoved(const String:name[])
+{
+    if (StrEqual(name, "confogl")) { g_bLGOIsAvailable = false; }
 }
 
 int Native_IsEntityInStartSaferoom(Handle:plugin, numParams)
@@ -133,6 +142,8 @@ int Native_IsPlayerInEndSaferoom(Handle:plugin, numParams)
 
 public OnPluginStart()
 {
+    g_bLGOIsAvailable = LibraryExists("confogl");
+    
     // fill a huge trie with maps that we have data for
     SI_KV_Load();
 }
@@ -262,14 +273,14 @@ bool IsPointInStartSaferoom(Float:location[3], entity=-1)
         
         return inSaferoom;
     }
-    else if (g_bLGOIsAvailable)
+    
+    new Float:saferoom[3];
+    if (GetMapInfoPoint("start_point", saferoom))
     {
         // trust confogl / mapinfo
         
         new Float:saferoom_distance = LGO_GetMapValueFloat("start_dist", SR_RADIUS);
         new Float:saferoom_distance_extra = LGO_GetMapValueFloat("start_extra_dist", 0.0);
-        new Float:saferoom[3];
-        LGO_GetMapValueVector("start_point", saferoom, NULL_VECTOR);
         
         if ( entity != -1 && IsValidEntity(entity) && GetEntSendPropOffs(entity, "m_vecOrigin", true) != -1 )
         {
@@ -334,13 +345,14 @@ bool IsPointInEndSaferoom(Float:location[3], entity = -1)
         
         return inSaferoom;
     }
-    else if (g_bLGOIsAvailable)
+    
+    // on a finale the end point is the rescue area, with a radius that can cover most of the finale
+    new Float:saferoom[3];
+    if (!L4D_IsMissionFinalMap() && GetMapInfoPoint("end_point", saferoom))
     {
         // trust confogl / mapinfo
         
         new Float:saferoom_distance = LGO_GetMapValueFloat("end_dist", SR_RADIUS);
-        new Float:saferoom[3];
-        LGO_GetMapValueVector("end_point", saferoom, NULL_VECTOR);
         
         if ( entity != -1 && IsValidEntity(entity) && GetEntSendPropOffs(entity, "m_vecOrigin", true) != -1 )
         {
@@ -352,6 +364,16 @@ bool IsPointInEndSaferoom(Float:location[3], entity = -1)
     }
     
     return false;
+}
+
+// Reads a point from mapinfo.txt. Returns false if confogl, the map or the point is missing.
+bool GetMapInfoPoint(const String:key[], Float:point[3])
+{
+    if (!g_bLGOIsAvailable || !LGO_IsMapDataAvailable()) { return false; }
+    
+    LGO_GetMapValueVector(key, point, NULL_VECTOR);
+    
+    return (point[0] != 0.0 || point[1] != 0.0 || point[2] != 0.0);
 }
 
 
