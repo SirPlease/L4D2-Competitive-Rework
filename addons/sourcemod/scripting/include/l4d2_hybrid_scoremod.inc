@@ -6,6 +6,7 @@
 native int SMPlus_GetHealthBonus();
 native int SMPlus_GetDamageBonus();
 native int SMPlus_GetPillsBonus();
+native int SMPlus_GetTotalBonus();
 native int SMPlus_GetMaxHealthBonus();
 native int SMPlus_GetMaxDamageBonus();
 native int SMPlus_GetMaxPillsBonus();
@@ -27,6 +28,7 @@ public void __pl_l4d2_hybrid_scoremod_SetNTVOptional()
 	MarkNativeAsOptional("SMPlus_GetHealthBonus");
 	MarkNativeAsOptional("SMPlus_GetDamageBonus");
 	MarkNativeAsOptional("SMPlus_GetPillsBonus");
+	MarkNativeAsOptional("SMPlus_GetTotalBonus");
 	MarkNativeAsOptional("SMPlus_GetMaxHealthBonus");
 	MarkNativeAsOptional("SMPlus_GetMaxDamageBonus");
 	MarkNativeAsOptional("SMPlus_GetMaxPillsBonus");
