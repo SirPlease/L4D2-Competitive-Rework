@@ -3190,6 +3190,49 @@
 		}
 	}
 
+//=======================================================================
+//=============== Cold Front 冷锋
+	"cf_m2_mall"
+	{
+		"tank_ban_flow"
+		{
+			"Give survivors a chance to go into the gunshop"
+			{
+				"min"        "0"
+				"max"        "23"
+			}
+		}
+	}
+	"cf_m3_evac"
+	{
+		"tank_ban_flow"
+		{
+			"alarm"
+			{
+				"min"        "54"
+				"max"        "77"
+			}
+		}
+	}
+	"cf_m4_outskirts"
+	{
+		"tank_ban_flow"
+		{
+			"awkward spawn"
+			{
+				"min"        "24"
+				"max"        "47"
+			}
+		}
+	}
+	"cf_m5_highway"
+	{
+		"ItemLimits"
+		{
+			"pain_pills"    "6"
+		}
+	}
+
 //-------- ↓↓↓ you can add custom info here ↓↓↓
 
 
